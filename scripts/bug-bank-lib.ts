@@ -173,7 +173,7 @@ export function renderScoreboard(
     "",
     "## Missed by the panel",
     "",
-    ...(buggy.filter(({ i }) => !panelCaught(perModel, i, minAgreement)).map(({ c }) => `- ${c.id}: ${c.title}`) || []),
+    ...(buggy.filter(({ i }) => !panelCaught(perModel, i, minAgreement)).map(({ c }) => `- ${c.id}: ${c.title}`)),
     "",
     `BUG_BANK: panel=${panel}/${buggy.length}`,
   ];

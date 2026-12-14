@@ -42,13 +42,15 @@ jobs:
 
       - name: Publish summary
         if: always()
-        run: cat bug-bank.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ -f bug-bank.md ]; then cat bug-bank.md >> "$GITHUB_STEP_SUMMARY"; else echo "No scoreboard (bench step failed)."; fi
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bug-bank
           path: bug-bank.json
+          if-no-files-found: warn
           retention-days: 90
 
       # Scoreboard text includes case titles only (repo-controlled), but it
@@ -58,6 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ ! -s bug-bank.md ]; then echo "No scoreboard to post (bench step failed)."; exit 0; fi
           gh label create bug-bank --description "Weekly bug bank scores" --color 0e8a16 2>/dev/null || true
           existing=$(gh issue list --label bug-bank --state open --limit 1 --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
