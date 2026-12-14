@@ -50,3 +50,11 @@ describe("buildRules", () => {
     expect(buildRules(reader, 0)).toBe("");
   });
 });
+
+describe("budget counts the rendered text", () => {
+  it("stays near the budget even for many short lines", () => {
+    const short = (p: string) => (p === "s.ts" ? "x\n".repeat(5000) : null);
+    const out = buildFileContext(["s.ts"], short, 2000);
+    expect(out.length).toBeLessThan(2000 + 200);
+  });
+});

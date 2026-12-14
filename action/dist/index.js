@@ -33145,10 +33145,13 @@ function buildFileContext(paths, readFile, totalMax, perFileMax = Math.max(1, Ma
         if (room <= 200)
             break;
         const body = text.length > room ? `${text.slice(0, room)}\n[truncated]` : text;
-        const numbered = body
+        const full = body
             .split("\n")
             .map((line, i) => `${String(i + 1).padStart(5)}  ${line}`)
             .join("\n");
+        // Line-number prefixes add ~7 characters a line, so cap the rendered text
+        // too: many short lines must not blow past the budget.
+        const numbered = full.length > room ? `${full.slice(0, room)}\n[truncated]` : full;
         parts.push(`=== ${repoPath} (current version, line-numbered) ===\n${numbered}`);
         // Count what is actually sent, line-number prefixes included.
         used += numbered.length;

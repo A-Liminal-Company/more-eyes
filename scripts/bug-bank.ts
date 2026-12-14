@@ -91,9 +91,9 @@ async function main() {
   const perModel: CaseOutcome[][] = [];
   const raw: Record<string, { id: string; outcome: CaseOutcome; findings: Finding[] }[]> = {};
   await Promise.all(
-    modelIds.map(async (modelId) => {
+    modelIds.map(async (modelId, index) => {
       const results = await pool(cases, CONCURRENCY, (bench) => reviewOne(modelId, bench));
-      perModel[modelIds.indexOf(modelId)] = results.map((r) => r.outcome);
+      perModel[index] = results.map((r) => r.outcome);
       raw[modelId] = results.map((r, i) => ({ id: cases[i].id, ...r }));
       console.error(`[bench] ${modelId} done`);
     })
