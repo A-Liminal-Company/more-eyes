@@ -33218,7 +33218,7 @@ async function writeSkipSummary(reason) {
 }
 async function run() {
     const apiKey = core.getInput("openrouter_api_key");
-    const requireReview = core.getInput("require_review").trim() !== "false";
+    const requireReview = core.getInput("require_review").trim().toLowerCase() !== "false";
     const context = github.context;
     const pullRequest = context.payload.pull_request;
     // Secrets are absent on fork PRs by GitHub's design: that stays a skip. Any
@@ -33255,7 +33255,15 @@ async function run() {
     }
     const token = process.env.GITHUB_TOKEN;
     if (source.kind === "pr" && !token) {
-        await writeSkipSummary("GITHUB_TOKEN is not available");
+        if (!requireReview) {
+            await writeSkipSummary("GITHUB_TOKEN is not available");
+            return;
+        }
+        const reason = "Not reviewed: GITHUB_TOKEN is not available, so the PR diff could not be fetched.";
+        await core.summary.addHeading("More Eyes").addRaw(`**${reason}**`).write();
+        core.setOutput("skipped", "false");
+        core.setOutput("reviewed", "false");
+        core.setFailed(reason);
         return;
     }
     // BYOK: the consumer's own key, read into the environment the shared
@@ -33289,6 +33297,14 @@ async function run() {
         }
         catch (err) {
             core.setFailed(`Failed to read diff_path ${source.path}: ${err instanceof Error ? err.message : String(err)}`);
+            return;
+        }
+        // An empty file is a broken release-vetting step, not a clean release.
+        if (!rawDiff.trim() && requireReview) {
+            const reason = `Not reviewed: diff_path ${source.path} is empty.`;
+            core.setOutput("skipped", "false");
+            core.setOutput("reviewed", "false");
+            core.setFailed(reason);
             return;
         }
         title = core.getInput("review_title") || `Diff file ${source.path}`;
@@ -33378,6 +33394,10 @@ async function run() {
         }));
     }
     core.info(`Total: ${allGroups.length} grouped finding(s)`);
+    const coverage = (0, report_1.evaluateCoverage)(okPerBatch, minModels, modelIds.length);
+    if (!coverage.complete) {
+        core.summary.addRaw(`> **${coverage.reason}**\n\n`);
+    }
     if (dropped > 0) {
         core.summary.addRaw(`> **Partial review.** ${dropped} batch(es) of the diff were over \`max_batches\`=${maxBatches} ` +
             "and were not reviewed. Treat what follows as covering only part of the change.\n\n");
@@ -33387,13 +33407,9 @@ async function run() {
         .write();
     core.setOutput("findings_count", String(allGroups.length));
     core.setOutput("skipped", "false");
-    const coverage = (0, report_1.evaluateCoverage)(okPerBatch, minModels, modelIds.length);
-    core.setOutput("reviewed", coverage.complete ? "true" : "false");
-    if (!coverage.complete) {
-        await core.summary
-            .addRaw(`\n\n> **Not reviewed.** ${coverage.reason}\n`)
-            .write();
-    }
+    // A truncated run reviewed only part of the diff, so it never reports
+    // "reviewed", even when fail_on_truncation leaves it green.
+    core.setOutput("reviewed", coverage.complete && dropped === 0 ? "true" : "false");
     core.setOutput("truncated", dropped > 0 ? "true" : "false");
     const gateOptions = { failOnSeverity, minAgreement };
     const gate = (0, report_1.evaluateGate)(allGroups, gateOptions);

@@ -46,7 +46,7 @@ jobs:
       # used to pass green. Needs the action's own copy of the alert script,
       # which this checkout already has.
       - name: Alert when the review did not happen
-        if: failure() && steps.review.outputs.reviewed == 'false'
+        if: failure() && steps.review.outputs.reviewed != 'true'
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
