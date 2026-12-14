@@ -26,6 +26,13 @@ jobs:
       # OPENROUTER_API_KEY (absent on fork PRs, where secrets aren't
       # forwarded) and skips successfully. That graceful-skip behavior is
       # the point of the fork-PR design, and this workflow dogfoods it.
+      # Which key is this, really? Prints the key's label and limit (never
+      # the key) so a dead or mixed-up secret is obvious from the log.
+      - name: Key check
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: bash scripts/key-check.sh
+
       - uses: ./action
         id: review
         env:
