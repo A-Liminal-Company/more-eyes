@@ -30,7 +30,7 @@ jobs:
       # the key) so a dead or mixed-up secret is obvious from the log.
       - name: Key check
         env:
-          OPENROUTER_API_KEY: ${{ secrets.MORE_EYES_CI || secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: bash scripts/key-check.sh
 
       - uses: ./action
@@ -38,7 +38,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          openrouter_api_key: ${{ secrets.MORE_EYES_CI || secrets.OPENROUTER_API_KEY }}
+          openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           # Risk tiers. Ordinary changes get three models; anything touching
           # auth, the provider layer, the API, workflows, the action itself or
           # dependencies gets the whole roster plus the red-team pass. This is
