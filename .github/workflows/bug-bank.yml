@@ -1,12 +1,11 @@
 name: Bug Bank
 
-# Weekly score of every rostered reviewer against bench/cases: planted bugs
-# caught, false alarms on clean changes, and what the 2-model panel catches.
-# Roughly $3-8 of OpenRouter spend per run. Posts the scoreboard to one
-# issue (label `bug-bank`) so the history of scores stays in one place.
+# Scores every rostered reviewer against bench/cases: planted bugs caught,
+# false alarms on clean changes, and what the 2-model panel catches. Roughly
+# $3-8 of OpenRouter spend per run, so it runs only when started by hand
+# (Actions > Bug Bank > Run workflow), e.g. before and after a prompt or
+# roster change. Posts the scoreboard to one issue (label `bug-bank`).
 on:
-  schedule:
-    - cron: "23 6 * * 3"
   workflow_dispatch:
     inputs:
       models:

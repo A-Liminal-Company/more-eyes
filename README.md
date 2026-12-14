@@ -204,9 +204,10 @@ seem better" into numbers, so a prompt, context or roster change is judged by
 its score. Cases prefixed `ctx-` carry the full changed files, and
 `npm run bench -- --context` sends them the way the Action does.
 
-`.github/workflows/bug-bank.yml` runs it every Wednesday (and by hand) and
-posts the scoreboard to one issue labelled `bug-bank`. Roughly $3-8 a run for
-the whole roster. A new case is one JSON file; `npm test` validates them all.
+`.github/workflows/bug-bank.yml` runs it by hand only (Actions > Bug Bank >
+Run workflow) and posts the scoreboard to one issue labelled `bug-bank`.
+Roughly $3-8 a run for the whole roster, so run it before and after a change
+worth measuring rather than on a schedule. A new case is one JSON file; `npm test` validates them all.
 
 ## Commands
 

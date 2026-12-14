@@ -59,6 +59,10 @@ jobs:
           # At least two models must return a review for every batch, or the
           # check fails as "not reviewed" instead of passing on silence.
           min_models: "2"
+          # Context is capped low here to keep spend flat: the 3-model tier
+          # already saves more than this costs on ordinary PRs.
+          context_max_chars: "15000"
+          rules_max_chars: "3000"
 
       # Only for "not reviewed", not for findings: that is the failure that
       # used to pass green. Needs the action's own copy of the alert script,
