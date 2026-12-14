@@ -81,3 +81,11 @@ describe("review fixes", () => {
     expect(dedupeLineComments([comment], [])).toEqual([comment]);
   });
 });
+
+describe("dedupe by place", () => {
+  it("skips a place already commented even when the agreement count changed", () => {
+    const [comment] = buildLineComments([group(["m1", "m2", "m3"], 3)], files, 3, 2);
+    const old = { path: comment.path, line: comment.line, body: comment.body.replace("3/3", "2/3") };
+    expect(dedupeLineComments([comment], [old])).toEqual([]);
+  });
+});

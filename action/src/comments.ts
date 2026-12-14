@@ -17,18 +17,20 @@ export const STICKY_MARKER = "<!-- more-eyes:summary -->";
 export const LINE_COMMENT_MARKER = "<!-- more-eyes:line -->";
 
 /**
- * Drops line comments already on the PR at the same path and line with the
- * same body, so each push adds only what is new instead of repeating itself.
+ * Drops line comments where More Eyes already commented on the same path and
+ * line, so each push adds only new places instead of repeating itself. Keyed on
+ * the place, not the body: the body changes whenever the agreement count does,
+ * and that would post a near-duplicate next to the old comment.
  */
 export function dedupeLineComments(
   comments: LineComment[],
   existing: { path: string; line?: number | null; body: string }[]
 ): LineComment[] {
-  const key = (path: string, line: number | null | undefined, body: string) => `${path}\u0000${line ?? ""}\u0000${body}`;
+  const key = (path: string, line: number | null | undefined) => `${path}\u0000${line ?? ""}`;
   const seen = new Set(
-    existing.filter((comment) => comment.body.includes(LINE_COMMENT_MARKER)).map((c) => key(c.path, c.line, c.body))
+    existing.filter((comment) => comment.body.includes(LINE_COMMENT_MARKER)).map((c) => key(c.path, c.line))
   );
-  return comments.filter((comment) => !seen.has(key(comment.path, comment.line, comment.body)));
+  return comments.filter((comment) => !seen.has(key(comment.path, comment.line)));
 }
 /** GitHub's comment limit is 65,536 characters; leave room for the footer. */
 export const MAX_COMMENT_CHARS = 60000;

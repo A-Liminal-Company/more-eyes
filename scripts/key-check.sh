@@ -13,13 +13,14 @@ fi
 case "$KEY" in
   *[[:space:]]*) echo "Key check: WARNING the key contains a space or line break." ;;
 esac
-echo "Key check: length ${#KEY}, prefix ${KEY:0:9}"
+echo "Key check: length ${#KEY}"
 status=$(curl -sS -o key-check.json -w '%{http_code}' https://openrouter.ai/api/v1/key \
   -H "Authorization: Bearer ${KEY}") || status="000"
 echo "Key check: OpenRouter answered HTTP ${status}"
 if [ "$status" = "200" ]; then
   jq -c '{label: .data.label, limit: .data.limit, usage: .data.usage, limit_remaining: .data.limit_remaining}' key-check.json
 else
-  jq -c '.error // .' key-check.json 2>/dev/null || true
+  jq -r '.error.message // "no error message"' key-check.json 2>/dev/null | head -c 200 || true
+  echo
 fi
 rm -f key-check.json
