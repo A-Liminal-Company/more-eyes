@@ -13,8 +13,15 @@ import {
 } from "../../src/lib/redteam";
 import { reviewWithModels } from "../../src/lib/review";
 import { chunkFiles, filterFiles, parseDiffFiles } from "./diff";
-import { buildReport, evaluateGate, renderSummary, type FailOnSeverity, type ModelRuns } from "./report";
-import { capBatches, resolveDiffSource } from "./source";
+import {
+  buildReport,
+  evaluateCoverage,
+  evaluateGate,
+  renderSummary,
+  type FailOnSeverity,
+  type ModelRuns,
+} from "./report";
+import { capBatches, missingKeyVerdict, resolveDiffSource } from "./source";
 
 function parseList(input: string): string[] {
   return input
@@ -35,17 +42,33 @@ async function writeSkipSummary(reason: string): Promise<void> {
 
 export async function run(): Promise<void> {
   const apiKey = core.getInput("openrouter_api_key");
-
-  // Secrets are absent on pull_request runs from forks — this is the
-  // documented fork-PR path. Skip successfully; never fail the consumer's
-  // CI over a missing key.
-  if (!apiKey) {
-    await writeSkipSummary("no key available (fork PR?)");
-    return;
-  }
-
+  const requireReview = core.getInput("require_review").trim() !== "false";
   const context = github.context;
   const pullRequest = context.payload.pull_request;
+
+  // Secrets are absent on fork PRs by GitHub's design: that stays a skip. Any
+  // other missing key is a broken setup and fails, so it cannot pass for a
+  // clean review (see missingKeyVerdict).
+  if (!apiKey) {
+    const headRepo = pullRequest?.head?.repo?.full_name as string | undefined;
+    const baseRepo = `${context.repo.owner}/${context.repo.repo}`;
+    const author = (pullRequest?.user?.login as string | undefined) ?? context.actor;
+    const verdict = missingKeyVerdict({
+      requireReview,
+      isFork: Boolean(pullRequest) && Boolean(headRepo) && headRepo !== baseRepo,
+      isDependabot: author === "dependabot[bot]" || context.actor === "dependabot[bot]",
+    });
+    if (verdict.kind === "skip") {
+      await writeSkipSummary(verdict.reason);
+      return;
+    }
+    await core.summary.addHeading("More Eyes").addRaw(`**${verdict.reason}**`).write();
+    core.setOutput("skipped", "false");
+    core.setOutput("reviewed", "false");
+    core.setOutput("findings_count", "0");
+    core.setFailed(verdict.reason);
+    return;
+  }
 
   const source = resolveDiffSource({
     diffPath: core.getInput("diff_path"),
@@ -73,6 +96,7 @@ export async function run(): Promise<void> {
   const exclude = parseList(core.getInput("exclude"));
   const failOnSeverity = (core.getInput("fail_on_severity") || "none") as FailOnSeverity;
   const minAgreement = Number(core.getInput("min_agreement")) || 2;
+  const minModels = Number(core.getInput("min_models")) || 2;
   const maxBatches = Number(core.getInput("max_batches")) || 0;
   const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
 
@@ -141,6 +165,9 @@ export async function run(): Promise<void> {
   // Index-aligned with allGroups: both are appended together, per batch.
   const allRedTeam: (RedTeamResult | undefined)[] = [];
 
+  // Successful model reviews per batch, for evaluateCoverage.
+  const okPerBatch: number[] = [];
+
   for (const batch of batches) {
     const code = batch.join("\n\n");
     const reviews = await reviewWithModels(modelIds, {
@@ -150,6 +177,8 @@ export async function run(): Promise<void> {
       code,
       format: "diff",
     });
+
+    okPerBatch.push(reviews.filter((review) => review.status === "ok").length);
 
     for (const review of reviews) {
       const runs = (modelRuns[review.modelId] ??= { ok: 0, failed: 0 });
@@ -213,6 +242,14 @@ export async function run(): Promise<void> {
     .write();
   core.setOutput("findings_count", String(allGroups.length));
   core.setOutput("skipped", "false");
+
+  const coverage = evaluateCoverage(okPerBatch, minModels, modelIds.length);
+  core.setOutput("reviewed", coverage.complete ? "true" : "false");
+  if (!coverage.complete) {
+    await core.summary
+      .addRaw(`\n\n> **Not reviewed.** ${coverage.reason}\n`)
+      .write();
+  }
   core.setOutput("truncated", dropped > 0 ? "true" : "false");
 
   const gateOptions = { failOnSeverity, minAgreement };
@@ -231,6 +268,7 @@ export async function run(): Promise<void> {
       gate,
       gateOptions,
       generatedAt: new Date().toISOString(),
+      coverage,
     });
     try {
       await mkdir(dirname(reportPath), { recursive: true });
@@ -240,6 +278,13 @@ export async function run(): Promise<void> {
       // A missing report must not change the review's verdict.
       core.warning(`Could not write report_path ${reportPath}: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  // Checked before findings: "the reviewers never ran" outranks anything they
+  // might have said, and it is the failure that used to pass silently.
+  if (!coverage.complete && requireReview && coverage.reason) {
+    core.setFailed(coverage.reason);
+    return;
   }
 
   if (dropped > 0 && failOnTruncation) {

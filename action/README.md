@@ -61,6 +61,8 @@ through `env:` as shown above.
 | `review_title` / `review_description` | *(PR number / PR title)* | Context handed to the models. |
 | `max_batches` | `0` (no cap) | Cap on diff batches reviewed, since each costs one call per model. Anything dropped is reported in the summary and the `truncated` output, never silently. |
 | `fail_on_truncation` | `false` | `true` fails the run when `max_batches` left part of the diff unreviewed. |
+| `require_review` | `true` | Fail the run ("not reviewed") when the review didn't really happen: no key on a same-repo PR, or fewer than `min_models` models returned a review for some batch. `false` restores the old advisory behaviour where those cases pass with a note. |
+| `min_models` | `2` | Models that must return a review for every batch before "no findings" counts as reviewed. Clamped to the number of models run. |
 | `redteam_model` | *(empty = off)* | Model id that independently checks each reported finding, labeling it exploit demonstrated, needs context, or refuted by the code. Costs one extra call per reported finding. Never fails the run — see below. |
 | `redteam_categories` | `security,bug,reliability` | Which categories are worth an exploit attempt. Widening to `performance,style` mostly buys calls with no exploit to find. |
 | `redteam_max_findings` | `10` | Ceiling on exploit attempts for the whole run. A large diff is reviewed in batches; this budget is shared across them, so it bounds the run's cost regardless of how many batches the diff splits into. |
@@ -86,7 +88,9 @@ hint the finding may be a false positive, not proof of one.
 | output | notes |
 |---|---|
 | `findings_count` | Total number of grouped findings reported. |
-| `skipped` | `"true"` when the review was skipped — no key available, or the triggering event isn't a pull request. |
+| `skipped` | `"true"` when the review was skipped: a fork PR with no key, `require_review: false` with no key, or the triggering event isn't a pull request. |
+| `reviewed` | `"true"` when enough models reviewed every batch; `"false"` when the review did not really happen (the run fails unless `require_review` is off). |
+| `report_path` | Path of the JSON report, when `report_path` was set. Its `coverage` block says how many models succeeded per batch. |
 
 ## BYOK
 
@@ -99,11 +103,19 @@ model.
 
 Repository secrets are not forwarded to `pull_request` workflow runs
 triggered from a fork — that's a GitHub security boundary, not something
-this Action can bypass. When `openrouter_api_key` comes through empty, the
-Action **exits successfully** (`skipped: "true"`) with a note in the job
-summary instead of failing the run. Point your workflow's `openrouter_api_key`
-straight at your secret, as in the example above — no conditional guard
-needed; the Action already handles the fork case gracefully.
+this Action can bypass. On a fork PR an empty `openrouter_api_key` makes the
+Action **exit successfully** (`skipped: "true"`) with a note in the job summary.
+
+Anywhere else an empty key **fails the run** as "not reviewed". A missing or
+dead secret used to pass green, and in late 2026 a dead key went unnoticed
+for seven weeks that way. The same goes for a key that is present but rejected:
+if fewer than `min_models` models return a review, the run fails instead of
+reporting zero findings. Set `require_review: false` to go back to advisory
+passes.
+
+Dependabot PRs read **Dependabot secrets**, not Actions secrets. To review
+them, add the key under Settings > Secrets and variables > Dependabot (give it
+its own spend cap); otherwise they fail as "not reviewed".
 
 ## Release vetting
 

@@ -41,3 +41,42 @@ export function capBatches<T>(
   }
   return { kept: batches.slice(0, maxBatches), dropped: batches.length - maxBatches };
 }
+
+/**
+ * What to do when no OpenRouter key reached the run.
+ *
+ * A missing key used to be a green skip in every case, which made a dead or
+ * forgotten secret indistinguishable from a review that found nothing. Now only
+ * the cases where the key is absent by GitHub's design stay a skip: a fork PR
+ * (secrets are never forwarded to fork code) and anything when `require_review`
+ * is off. A same-repo PR or a diff file without a key fails, so the check says
+ * "not reviewed" instead of looking like a pass.
+ *
+ * Dependabot PRs are same-repo but read Dependabot secrets, not Actions
+ * secrets, so a missing key there also fails, with a message naming the fix.
+ */
+export function missingKeyVerdict(opts: {
+  requireReview: boolean;
+  isFork: boolean;
+  isDependabot: boolean;
+}): { kind: "skip" | "fail"; reason: string } {
+  if (opts.isFork) {
+    return { kind: "skip", reason: "no key available on a fork PR (GitHub never passes secrets to forks)" };
+  }
+  if (!opts.requireReview) {
+    return { kind: "skip", reason: "no key available and require_review is off" };
+  }
+  if (opts.isDependabot) {
+    return {
+      kind: "fail",
+      reason:
+        "Not reviewed: no OpenRouter key on a Dependabot PR. Dependabot reads its own secret store: " +
+        "add the key under Settings > Secrets and variables > Dependabot, or set require_review: false.",
+    };
+  }
+  return {
+    kind: "fail",
+    reason:
+      "Not reviewed: no OpenRouter key reached this run. Check the secret passed as openrouter_api_key.",
+  };
+}

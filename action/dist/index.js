@@ -33218,15 +33218,32 @@ async function writeSkipSummary(reason) {
 }
 async function run() {
     const apiKey = core.getInput("openrouter_api_key");
-    // Secrets are absent on pull_request runs from forks — this is the
-    // documented fork-PR path. Skip successfully; never fail the consumer's
-    // CI over a missing key.
-    if (!apiKey) {
-        await writeSkipSummary("no key available (fork PR?)");
-        return;
-    }
+    const requireReview = core.getInput("require_review").trim() !== "false";
     const context = github.context;
     const pullRequest = context.payload.pull_request;
+    // Secrets are absent on fork PRs by GitHub's design: that stays a skip. Any
+    // other missing key is a broken setup and fails, so it cannot pass for a
+    // clean review (see missingKeyVerdict).
+    if (!apiKey) {
+        const headRepo = pullRequest?.head?.repo?.full_name;
+        const baseRepo = `${context.repo.owner}/${context.repo.repo}`;
+        const author = pullRequest?.user?.login ?? context.actor;
+        const verdict = (0, source_1.missingKeyVerdict)({
+            requireReview,
+            isFork: Boolean(pullRequest) && Boolean(headRepo) && headRepo !== baseRepo,
+            isDependabot: author === "dependabot[bot]" || context.actor === "dependabot[bot]",
+        });
+        if (verdict.kind === "skip") {
+            await writeSkipSummary(verdict.reason);
+            return;
+        }
+        await core.summary.addHeading("More Eyes").addRaw(`**${verdict.reason}**`).write();
+        core.setOutput("skipped", "false");
+        core.setOutput("reviewed", "false");
+        core.setOutput("findings_count", "0");
+        core.setFailed(verdict.reason);
+        return;
+    }
     const source = (0, source_1.resolveDiffSource)({
         diffPath: core.getInput("diff_path"),
         eventName: context.eventName,
@@ -33250,6 +33267,7 @@ async function run() {
     const exclude = parseList(core.getInput("exclude"));
     const failOnSeverity = (core.getInput("fail_on_severity") || "none");
     const minAgreement = Number(core.getInput("min_agreement")) || 2;
+    const minModels = Number(core.getInput("min_models")) || 2;
     const maxBatches = Number(core.getInput("max_batches")) || 0;
     const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
     // Read by the shared library from the environment, same contract as the key.
@@ -33310,6 +33328,8 @@ async function run() {
     const allGroups = [];
     // Index-aligned with allGroups: both are appended together, per batch.
     const allRedTeam = [];
+    // Successful model reviews per batch, for evaluateCoverage.
+    const okPerBatch = [];
     for (const batch of batches) {
         const code = batch.join("\n\n");
         const reviews = await (0, review_1.reviewWithModels)(modelIds, {
@@ -33319,6 +33339,7 @@ async function run() {
             code,
             format: "diff",
         });
+        okPerBatch.push(reviews.filter((review) => review.status === "ok").length);
         for (const review of reviews) {
             const runs = (modelRuns[review.modelId] ??= { ok: 0, failed: 0 });
             if (review.status === "ok") {
@@ -33366,6 +33387,13 @@ async function run() {
         .write();
     core.setOutput("findings_count", String(allGroups.length));
     core.setOutput("skipped", "false");
+    const coverage = (0, report_1.evaluateCoverage)(okPerBatch, minModels, modelIds.length);
+    core.setOutput("reviewed", coverage.complete ? "true" : "false");
+    if (!coverage.complete) {
+        await core.summary
+            .addRaw(`\n\n> **Not reviewed.** ${coverage.reason}\n`)
+            .write();
+    }
     core.setOutput("truncated", dropped > 0 ? "true" : "false");
     const gateOptions = { failOnSeverity, minAgreement };
     const gate = (0, report_1.evaluateGate)(allGroups, gateOptions);
@@ -33382,6 +33410,7 @@ async function run() {
             gate,
             gateOptions,
             generatedAt: new Date().toISOString(),
+            coverage,
         });
         try {
             await (0, promises_1.mkdir)((0, node_path_1.dirname)(reportPath), { recursive: true });
@@ -33392,6 +33421,12 @@ async function run() {
             // A missing report must not change the review's verdict.
             core.warning(`Could not write report_path ${reportPath}: ${err instanceof Error ? err.message : String(err)}`);
         }
+    }
+    // Checked before findings: "the reviewers never ran" outranks anything they
+    // might have said, and it is the failure that used to pass silently.
+    if (!coverage.complete && requireReview && coverage.reason) {
+        core.setFailed(coverage.reason);
+        return;
     }
     if (dropped > 0 && failOnTruncation) {
         core.setFailed(`${dropped} batch(es) were not reviewed (max_batches=${maxBatches}) and fail_on_truncation is on.`);
@@ -33414,6 +33449,7 @@ run().catch((err) => {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.evaluateCoverage = evaluateCoverage;
 exports.evaluateGate = evaluateGate;
 exports.renderSummary = renderSummary;
 exports.buildReport = buildReport;
@@ -33425,6 +33461,33 @@ exports.buildReport = buildReport;
 const consensus_1 = __nccwpck_require__(22190);
 const redteam_1 = __nccwpck_require__(79419);
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
+/**
+ * Did a review actually happen? Separate from evaluateGate on purpose: that one
+ * judges findings, this one judges whether there were enough reviewers to
+ * trust "no findings". Zero successful models used to read as zero findings
+ * and a green check, which is how a dead key went unnoticed for weeks.
+ *
+ * `minModels` is clamped to the roster size, so a one-model run needs one.
+ * A diff with no reviewable files has no batches and counts as complete:
+ * there was nothing to review, which is different from failing to review it.
+ */
+function evaluateCoverage(okPerBatch, minModels, rosterSize) {
+    const need = Math.max(1, Math.min(Math.floor(minModels) || 1, Math.max(rosterSize, 1)));
+    const short = okPerBatch
+        .map((ok, index) => ({ ok, index }))
+        .filter((batch) => batch.ok < need);
+    if (short.length === 0) {
+        return { minModels: need, okPerBatch, complete: true, reason: null };
+    }
+    const worst = Math.min(...short.map((batch) => batch.ok));
+    return {
+        minModels: need,
+        okPerBatch,
+        complete: false,
+        reason: `Not reviewed: ${short.length} of ${okPerBatch.length} batch(es) had fewer than ${need} ` +
+            `model(s) succeed (as few as ${worst} of ${rosterSize}). See the log for each model's error.`,
+    };
+}
 /**
  * Advisory by default (`failOnSeverity: "none"` never fails). Otherwise a
  * finding can only fail the run when its severity clears the threshold AND
@@ -33550,6 +33613,14 @@ function buildReport(input) {
         models: input.models,
         modelRuns: input.modelRuns,
         batches: { reviewed: input.batches, dropped: input.droppedBatches },
+        coverage: input.coverage
+            ? {
+                minModels: input.coverage.minModels,
+                okPerBatch: input.coverage.okPerBatch,
+                complete: input.coverage.complete,
+                reason: input.coverage.reason,
+            }
+            : null,
         gate: {
             failOnSeverity: input.gateOptions.failOnSeverity,
             minAgreement: input.gateOptions.minAgreement,
@@ -33596,6 +33667,7 @@ function buildReport(input) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.resolveDiffSource = resolveDiffSource;
 exports.capBatches = capBatches;
+exports.missingKeyVerdict = missingKeyVerdict;
 function resolveDiffSource(opts) {
     const diffPath = opts.diffPath.trim();
     if (diffPath)
@@ -33616,6 +33688,38 @@ function capBatches(batches, maxBatches) {
         return { kept: batches, dropped: 0 };
     }
     return { kept: batches.slice(0, maxBatches), dropped: batches.length - maxBatches };
+}
+/**
+ * What to do when no OpenRouter key reached the run.
+ *
+ * A missing key used to be a green skip in every case, which made a dead or
+ * forgotten secret indistinguishable from a review that found nothing. Now only
+ * the cases where the key is absent by GitHub's design stay a skip: a fork PR
+ * (secrets are never forwarded to fork code) and anything when `require_review`
+ * is off. A same-repo PR or a diff file without a key fails, so the check says
+ * "not reviewed" instead of looking like a pass.
+ *
+ * Dependabot PRs are same-repo but read Dependabot secrets, not Actions
+ * secrets, so a missing key there also fails, with a message naming the fix.
+ */
+function missingKeyVerdict(opts) {
+    if (opts.isFork) {
+        return { kind: "skip", reason: "no key available on a fork PR (GitHub never passes secrets to forks)" };
+    }
+    if (!opts.requireReview) {
+        return { kind: "skip", reason: "no key available and require_review is off" };
+    }
+    if (opts.isDependabot) {
+        return {
+            kind: "fail",
+            reason: "Not reviewed: no OpenRouter key on a Dependabot PR. Dependabot reads its own secret store: " +
+                "add the key under Settings > Secrets and variables > Dependabot, or set require_review: false.",
+        };
+    }
+    return {
+        kind: "fail",
+        reason: "Not reviewed: no OpenRouter key reached this run. Check the secret passed as openrouter_api_key.",
+    };
 }
 
 

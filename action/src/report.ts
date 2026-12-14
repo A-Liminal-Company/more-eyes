@@ -23,6 +23,46 @@ export type GateResult = {
   gatingGroups: FindingGroup[];
 };
 
+export type Coverage = {
+  /** Models that had to succeed on every batch for the review to count. */
+  minModels: number;
+  /** Successful model reviews per batch, in batch order. */
+  okPerBatch: number[];
+  /** True when every batch got at least minModels successful reviews. */
+  complete: boolean;
+  /** One-line reason for core.setFailed when incomplete, else null. */
+  reason: string | null;
+};
+
+/**
+ * Did a review actually happen? Separate from evaluateGate on purpose: that one
+ * judges findings, this one judges whether there were enough reviewers to
+ * trust "no findings". Zero successful models used to read as zero findings
+ * and a green check, which is how a dead key went unnoticed for weeks.
+ *
+ * `minModels` is clamped to the roster size, so a one-model run needs one.
+ * A diff with no reviewable files has no batches and counts as complete:
+ * there was nothing to review, which is different from failing to review it.
+ */
+export function evaluateCoverage(okPerBatch: number[], minModels: number, rosterSize: number): Coverage {
+  const need = Math.max(1, Math.min(Math.floor(minModels) || 1, Math.max(rosterSize, 1)));
+  const short = okPerBatch
+    .map((ok, index) => ({ ok, index }))
+    .filter((batch) => batch.ok < need);
+  if (short.length === 0) {
+    return { minModels: need, okPerBatch, complete: true, reason: null };
+  }
+  const worst = Math.min(...short.map((batch) => batch.ok));
+  return {
+    minModels: need,
+    okPerBatch,
+    complete: false,
+    reason:
+      `Not reviewed: ${short.length} of ${okPerBatch.length} batch(es) had fewer than ${need} ` +
+      `model(s) succeed (as few as ${worst} of ${rosterSize}). See the log for each model's error.`,
+  };
+}
+
 /**
  * Advisory by default (`failOnSeverity: "none"` never fails). Otherwise a
  * finding can only fail the run when its severity clears the threshold AND
@@ -177,6 +217,8 @@ export type ReportInput = {
   gate: GateResult;
   gateOptions: GateOptions;
   generatedAt: string;
+  /** Optional so older callers and fixtures still build; main.ts always sets it. */
+  coverage?: Coverage;
 };
 
 /**
@@ -194,6 +236,14 @@ export function buildReport(input: ReportInput) {
     models: input.models,
     modelRuns: input.modelRuns,
     batches: { reviewed: input.batches, dropped: input.droppedBatches },
+    coverage: input.coverage
+      ? {
+          minModels: input.coverage.minModels,
+          okPerBatch: input.coverage.okPerBatch,
+          complete: input.coverage.complete,
+          reason: input.coverage.reason,
+        }
+      : null,
     gate: {
       failOnSeverity: input.gateOptions.failOnSeverity,
       minAgreement: input.gateOptions.minAgreement,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FindingGroup } from "../../src/lib/consensus";
-import { buildReport, evaluateGate, renderSummary } from "./report";
+import { buildReport, evaluateCoverage, evaluateGate, renderSummary } from "./report";
 
 function group(overrides: Partial<FindingGroup> & { models: string[] }): FindingGroup {
   return {
@@ -299,5 +299,36 @@ describe("buildReport", () => {
       assumption: null,
       rationale: null,
     });
+  });
+});
+
+
+describe("evaluateCoverage", () => {
+  it("fails when every model failed: the dead-key case that used to pass green", () => {
+    const coverage = evaluateCoverage([0], 2, 6);
+    expect(coverage.complete).toBe(false);
+    expect(coverage.reason).toMatch(/^Not reviewed: 1 of 1 batch/);
+  });
+
+  it("passes when enough models succeeded on every batch, even with zero findings", () => {
+    expect(evaluateCoverage([3, 2], 2, 3).complete).toBe(true);
+  });
+
+  it("fails when one batch of several fell short", () => {
+    const coverage = evaluateCoverage([3, 1, 3], 2, 3);
+    expect(coverage.complete).toBe(false);
+    expect(coverage.reason).toContain("1 of 3 batch(es)");
+  });
+
+  it("clamps min_models to the roster, so a one-model run needs one", () => {
+    expect(evaluateCoverage([1], 2, 1)).toMatchObject({ complete: true, minModels: 1 });
+  });
+
+  it("treats a diff with nothing reviewable as complete", () => {
+    expect(evaluateCoverage([], 2, 3).complete).toBe(true);
+  });
+
+  it("treats a nonsense min_models as 1", () => {
+    expect(evaluateCoverage([1], 0, 3).minModels).toBe(1);
   });
 });

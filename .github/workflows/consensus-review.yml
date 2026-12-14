@@ -18,6 +18,7 @@ jobs:
       # forwarded) and skips successfully. That graceful-skip behavior is
       # the point of the fork-PR design, and this workflow dogfoods it.
       - uses: ./action
+        id: review
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -37,3 +38,25 @@ jobs:
           # view, bounded by redteam_max_findings (default 10), so a PR that
           # turns up nothing worth exploiting costs nothing extra.
           redteam_model: anthropic/claude-sonnet-5
+          # Of the six, at least three must return a review for every batch,
+          # or the check fails as "not reviewed" instead of passing on silence.
+          min_models: "3"
+
+      # Only for "not reviewed", not for findings: that is the failure that
+      # used to pass green. Needs the action's own copy of the alert script,
+      # which this checkout already has.
+      - name: Alert when the review did not happen
+        if: failure() && steps.review.outputs.reviewed == 'false'
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          {
+            echo "More Eyes could not review a pull request: too few AI models answered, or the key is missing."
+            echo
+            echo "PR: ${PR_URL}"
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > alert.txt
+          bash scripts/send-alert.sh "More Eyes: a pull request was not reviewed" alert.txt

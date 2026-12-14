@@ -2,16 +2,17 @@ name: "More Eyes"
 description: >-
   Reviews a pull request's diff with multiple LLMs via OpenRouter and reports
   grouped findings with agreement counts. Bring-your-own-key: set
-  openrouter_api_key from a repo secret. Skips gracefully (never fails the
-  run) when no key is available, e.g. on a fork PR.
+  openrouter_api_key from a repo secret. Fails ("not reviewed") when the key is
+  missing or too few models succeed, so a broken setup can't look like a clean
+  review. Fork PRs, which never get secrets, still skip.
 author: "A-Liminal-Company"
 
 inputs:
   openrouter_api_key:
     description: >-
-      Your OpenRouter API key. Leave unset (e.g. on fork PRs, where secrets
-      are not available) and the review is skipped successfully with a note
-      in the job summary.
+      Your OpenRouter API key. On a fork PR (no secrets by GitHub's design) a
+      missing key skips successfully. Anywhere else a missing key fails the run
+      unless require_review is false.
     required: false
     default: ""
   models:
@@ -43,6 +44,20 @@ inputs:
     description: "none | high | medium. Minimum severity that can fail the run."
     required: false
     default: "none"
+  require_review:
+    description: >-
+      true (default) = fail the run when the review did not really happen: no
+      key on a same-repo PR, or fewer than min_models models succeeded on some
+      part of the diff. false = the old advisory behaviour, where those cases
+      pass with a note.
+    required: false
+    default: "true"
+  min_models:
+    description: >-
+      How many models must return a review for every batch of the diff before
+      "no findings" counts as reviewed. Clamped to the number of models run.
+    required: false
+    default: "2"
   min_agreement:
     description: >-
       Minimum number of models that must agree on a finding before it can
@@ -114,6 +129,8 @@ inputs:
     default: ""
 
 outputs:
+  reviewed:
+    description: "true when enough models reviewed every batch (see min_models); false when the review did not really happen."
   findings_count:
     description: "Total number of grouped findings reported."
   skipped:
