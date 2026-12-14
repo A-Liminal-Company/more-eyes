@@ -4,9 +4,9 @@
 #   scripts/send-alert.sh "<subject>" <body-file>
 #
 # The body travels as a file, never on a command line, because it can carry
-# text from model or provider error messages. Reads three secrets from the
-# environment: RESEND_API_KEY (a sending-only key), ALERT_EMAIL_FROM (an
-# address on a domain verified in Resend) and ALERT_EMAIL_TO. Any of them
+# text from model or provider error messages. Reads two secrets from the
+# environment: RESEND_API_KEY (a sending-only key) and ALERT_EMAIL_TO, plus
+# an optional ALERT_EMAIL_FROM. Either secret
 # missing is a warning, not a failure: the calling step decides whether the
 # run goes red, so a missing mail setup never hides the outage itself.
 set -euo pipefail
@@ -14,8 +14,12 @@ set -euo pipefail
 subject="$1"
 body_file="$2"
 
-if [ -z "${RESEND_API_KEY:-}" ] || [ -z "${ALERT_EMAIL_FROM:-}" ] || [ -z "${ALERT_EMAIL_TO:-}" ]; then
-  echo "::warning::Alert email not sent: set RESEND_API_KEY, ALERT_EMAIL_FROM and ALERT_EMAIL_TO as repository secrets."
+# The sender is not a secret: the address on the maintainer's verified Resend
+# domain is the default, and ALERT_EMAIL_FROM overrides it.
+ALERT_EMAIL_FROM="${ALERT_EMAIL_FROM:-More Eyes <alerts@numstack.net>}"
+
+if [ -z "${RESEND_API_KEY:-}" ] || [ -z "${ALERT_EMAIL_TO:-}" ]; then
+  echo "::warning::Alert email not sent: set RESEND_API_KEY and ALERT_EMAIL_TO as repository secrets."
   exit 0
 fi
 

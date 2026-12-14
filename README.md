@@ -186,7 +186,7 @@ roster is health-checked and the catalogue is scanned for newer models:
 
 - **Outage.** If no model returns a review at all (a dead key, an account
   problem), the report adds a `MODEL_WATCH_OUTAGE` line, the run turns red, and
-  an email goes out when `RESEND_API_KEY`, `ALERT_EMAIL_FROM` and
+  an email goes out (from alerts@numstack.net) when `RESEND_API_KEY` and
   `ALERT_EMAIL_TO` are set as repository secrets. A dead key once went seven
   weeks unnoticed with only the issue to show for it.
 
