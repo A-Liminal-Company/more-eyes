@@ -1,0 +1,26 @@
+{
+  "id": "ctx-missing-org-member-check",
+  "title": "Add DELETE endpoint for projects",
+  "description": "Lets org admins delete a project and its tasks from the API.",
+  "diff": "diff --git a/src/routes/projects.ts b/src/routes/projects.ts\n--- a/src/routes/projects.ts\n+++ b/src/routes/projects.ts\n@@ -28,6 +28,11 @@\n   res.json(updated);\n });\n \n+projects.delete(\"/orgs/:orgId/projects/:id\", requireAuth, async (req, res) => {\n+  await db.tasks.deleteMany({ projectId: req.params.id });\n+  await db.projects.delete({ id: req.params.id, orgId: req.params.orgId });\n+  res.status(204).end();\n+});\n \n projects.get(\"/orgs/:orgId/projects/:id/tasks\", requireAuth, async (req, res) => {\n   await requireOrgMember(req, req.params.orgId);\n",
+  "bug": {
+    "file": "src/routes/projects.ts",
+    "lines": [
+      33,
+      33
+    ],
+    "keywords": [
+      "requireorgmember",
+      "membership",
+      "authorization",
+      "org member",
+      "any user",
+      "other org",
+      "access check"
+    ],
+    "category": "security"
+  },
+  "files": {
+    "src/routes/projects.ts": "import { Router } from \"express\";\nimport { db } from \"../db\";\nimport { requireAuth, requireOrgMember } from \"../middleware/auth\";\n\nexport const projects = Router();\n\nprojects.get(\"/orgs/:orgId/projects\", requireAuth, async (req, res) => {\n  await requireOrgMember(req, req.params.orgId);\n  const rows = await db.projects.findMany({ orgId: req.params.orgId });\n  res.json(rows);\n});\n\nprojects.post(\"/orgs/:orgId/projects\", requireAuth, async (req, res) => {\n  await requireOrgMember(req, req.params.orgId);\n  const created = await db.projects.create({\n    orgId: req.params.orgId,\n    name: String(req.body.name ?? \"\").trim(),\n  });\n  res.status(201).json(created);\n});\n\nprojects.patch(\"/orgs/:orgId/projects/:id\", requireAuth, async (req, res) => {\n  await requireOrgMember(req, req.params.orgId);\n  const updated = await db.projects.update(\n    { id: req.params.id, orgId: req.params.orgId },\n    { name: String(req.body.name ?? \"\").trim() }\n  );\n  res.json(updated);\n});\n\nprojects.delete(\"/orgs/:orgId/projects/:id\", requireAuth, async (req, res) => {\n  await db.tasks.deleteMany({ projectId: req.params.id });\n  await db.projects.delete({ id: req.params.id, orgId: req.params.orgId });\n  res.status(204).end();\n});\n\nprojects.get(\"/orgs/:orgId/projects/:id/tasks\", requireAuth, async (req, res) => {\n  await requireOrgMember(req, req.params.orgId);\n  const rows = await db.tasks.findMany({ projectId: req.params.id });\n  res.json(rows);\n});\n"
+  }
+}

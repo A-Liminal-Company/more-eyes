@@ -1,0 +1,22 @@
+{
+  "id": "timezone-naive-datetime",
+  "title": "Add token expiry check",
+  "description": "Adds is_expired so callers can reject stale tokens.",
+  "diff": "diff --git a/app/auth/tokens.py b/app/auth/tokens.py\n--- a/app/auth/tokens.py\n+++ b/app/auth/tokens.py\n@@ -1,12 +1,19 @@\n from datetime import datetime, timedelta\n \n TOKEN_TTL = timedelta(hours=1)\n \n \n def issue_token(user_id: int) -> dict:\n     return {\n         \"user_id\": user_id,\n         \"expires_at\": datetime.utcnow() + TOKEN_TTL,\n     }\n \n \n+def is_expired(token: dict) -> bool:\n+    return token[\"expires_at\"] < datetime.now()\n+\n+\n+def remaining_seconds(token: dict) -> int:\n+    delta = token[\"expires_at\"] - datetime.utcnow()\n+    return max(0, int(delta.total_seconds()))\n",
+  "bug": {
+    "file": "app/auth/tokens.py",
+    "lines": [
+      14,
+      14
+    ],
+    "keywords": [
+      "timezone",
+      "utc",
+      "utcnow",
+      "naive",
+      "local time",
+      "datetime.now"
+    ],
+    "category": "bug"
+  }
+}

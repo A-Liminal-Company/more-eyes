@@ -1,0 +1,22 @@
+{
+  "id": "missing-ownership-check-invoice",
+  "title": "Add endpoint to fetch a single invoice",
+  "description": "Adds GET /invoices/:id so the billing page can load one invoice.",
+  "diff": "diff --git a/src/routes/invoices.ts b/src/routes/invoices.ts\n--- a/src/routes/invoices.ts\n+++ b/src/routes/invoices.ts\n@@ -1,15 +1,23 @@\n import { Router } from \"express\";\n import { requireUser } from \"../middleware/auth\";\n import { invoices } from \"../repo/invoices\";\n \n export const router = Router();\n \n router.get(\"/invoices\", requireUser, async (req, res) => {\n   const list = await invoices.listForUser(req.user.id);\n   res.json(list);\n });\n \n+router.get(\"/invoices/:id\", requireUser, async (req, res) => {\n+  const invoice = await invoices.findById(req.params.id);\n+  if (!invoice) {\n+    return res.status(404).json({ error: \"not found\" });\n+  }\n+  return res.json(invoice);\n+});\n+\n router.post(\"/invoices/:id/send\", requireUser, async (req, res) => {\n   await invoices.queueEmail(req.params.id);\n   res.status(202).end();\n });\n",
+  "bug": {
+    "file": "src/routes/invoices.ts",
+    "lines": [
+      13,
+      13
+    ],
+    "keywords": [
+      "authorization",
+      "ownership",
+      "idor",
+      "any user",
+      "another user",
+      "access control"
+    ],
+    "category": "security"
+  }
+}

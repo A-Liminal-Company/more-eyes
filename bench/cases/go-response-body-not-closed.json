@@ -1,0 +1,22 @@
+{
+  "id": "go-response-body-not-closed",
+  "title": "Add concurrent-free URL fetch helper",
+  "description": "Adds fetchAll, which downloads each URL in order and returns the bodies.",
+  "diff": "diff --git a/internal/fetch/fetch.go b/internal/fetch/fetch.go\n--- a/internal/fetch/fetch.go\n+++ b/internal/fetch/fetch.go\n@@ -1,8 +1,27 @@\n package fetch\n \n import (\n \t\"context\"\n \t\"io\"\n \t\"net/http\"\n )\n \n+func fetchAll(ctx context.Context, urls []string) ([][]byte, error) {\n+\tvar out [][]byte\n+\tfor _, u := range urls {\n+\t\treq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)\n+\t\tif err != nil {\n+\t\t\treturn nil, err\n+\t\t}\n+\t\tresp, err := http.DefaultClient.Do(req)\n+\t\tif err != nil {\n+\t\t\treturn nil, err\n+\t\t}\n+\t\tbody, err := io.ReadAll(resp.Body)\n+\t\tif err != nil {\n+\t\t\treturn nil, err\n+\t\t}\n+\t\tout = append(out, body)\n+\t}\n+\treturn out, nil\n+}\n",
+  "bug": {
+    "file": "internal/fetch/fetch.go",
+    "lines": [
+      16,
+      16
+    ],
+    "keywords": [
+      "close",
+      "resp.body",
+      "leak",
+      "defer",
+      "connection",
+      "file descriptor"
+    ],
+    "category": "reliability"
+  }
+}

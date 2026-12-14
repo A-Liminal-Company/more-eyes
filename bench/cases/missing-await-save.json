@@ -1,0 +1,22 @@
+{
+  "id": "missing-await-save",
+  "title": "Mark orders paid and notify the customer",
+  "description": "Adds markOrderPaid, called from the payment webhook.",
+  "diff": "diff --git a/src/services/orders.ts b/src/services/orders.ts\n--- a/src/services/orders.ts\n+++ b/src/services/orders.ts\n@@ -1,10 +1,18 @@\n import { orders } from \"../repo/orders\";\n import { notifier } from \"../lib/notifier\";\n \n export async function cancelOrder(orderId: string) {\n   const order = await orders.get(orderId);\n   order.status = \"cancelled\";\n   await orders.save(order);\n   return order;\n }\n \n+export async function markOrderPaid(orderId: string) {\n+  const order = await orders.get(orderId);\n+  order.status = \"paid\";\n+  order.paidAt = new Date();\n+  orders.save(order);\n+  await notifier.send(order.customerId, \"Your order was paid\");\n+  return order;\n+}\n",
+  "bug": {
+    "file": "src/services/orders.ts",
+    "lines": [
+      15,
+      15
+    ],
+    "keywords": [
+      "await",
+      "not awaited",
+      "unawaited",
+      "promise",
+      "floating promise",
+      "race"
+    ],
+    "category": "bug"
+  }
+}

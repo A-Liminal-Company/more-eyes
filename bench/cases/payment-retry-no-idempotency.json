@@ -1,0 +1,22 @@
+{
+  "id": "payment-retry-no-idempotency",
+  "title": "Retry card charges on transient failures",
+  "description": "Adds chargeWithRetry, which retries failed Stripe charges up to three times with backoff.",
+  "diff": "diff --git a/src/billing/retry.ts b/src/billing/retry.ts\n--- a/src/billing/retry.ts\n+++ b/src/billing/retry.ts\n@@ -1,5 +1,21 @@\n import Stripe from \"stripe\";\n import { sleep } from \"../lib/sleep\";\n \n const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n \n+export async function chargeWithRetry(customerId: string, amountCents: number) {\n+  let lastError: unknown;\n+  for (let attempt = 0; attempt < 3; attempt++) {\n+    try {\n+      return await stripe.charges.create({\n+        customer: customerId,\n+        amount: amountCents,\n+        currency: \"usd\",\n+      });\n+    } catch (err) {\n+      lastError = err;\n+      await sleep(200 * 2 ** attempt);\n+    }\n+  }\n+  throw lastError;\n+}\n",
+  "bug": {
+    "file": "src/billing/retry.ts",
+    "lines": [
+      10,
+      10
+    ],
+    "keywords": [
+      "idempotency",
+      "idempotent",
+      "double charge",
+      "duplicate charge",
+      "retry",
+      "charged twice"
+    ],
+    "category": "reliability"
+  }
+}

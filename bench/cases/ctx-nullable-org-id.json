@@ -1,0 +1,27 @@
+{
+  "id": "ctx-nullable-org-id",
+  "title": "Prefix export filenames with org slug",
+  "description": "Export files are now named after the user's org so they are easy to tell apart.",
+  "diff": "diff --git a/src/services/orgSlug.ts b/src/services/orgSlug.ts\n--- a/src/services/orgSlug.ts\n+++ b/src/services/orgSlug.ts\n@@ -25,6 +25,10 @@\n   return user.name.trim() || user.email.split(\"@\")[0];\n }\n \n+export function exportFileName(user: User, job: ExportJob): string {\n+  const org = user.orgId.toLowerCase().replace(/[^a-z0-9]+/g, \"-\");\n+  return org + \"-\" + stamp(job.createdAt) + extensionFor(job);\n+}\n \n export function isPersonal(user: User): boolean {\n   return user.orgId === null;\n",
+  "bug": {
+    "file": "src/services/orgSlug.ts",
+    "lines": [
+      29,
+      29
+    ],
+    "keywords": [
+      "null",
+      "nullable",
+      "optional",
+      "orgid",
+      "undefined",
+      "crash",
+      "typeerror",
+      "personal"
+    ],
+    "category": "logic"
+  },
+  "files": {
+    "src/services/orgSlug.ts": "export type User = {\n  id: string;\n  email: string;\n  name: string;\n  /** Null for personal accounts that have not joined an organization. */\n  orgId: string | null;\n};\n\nexport type ExportJob = {\n  id: string;\n  kind: \"csv\" | \"json\";\n  createdAt: Date;\n};\n\nexport function extensionFor(job: ExportJob): string {\n  return job.kind === \"csv\" ? \".csv\" : \".json\";\n}\n\nexport function stamp(date: Date): string {\n  const pad = (n: number) => String(n).padStart(2, \"0\");\n  return date.getUTCFullYear() + pad(date.getUTCMonth() + 1) + pad(date.getUTCDate());\n}\n\nexport function displayName(user: User): string {\n  return user.name.trim() || user.email.split(\"@\")[0];\n}\n\nexport function exportFileName(user: User, job: ExportJob): string {\n  const org = user.orgId.toLowerCase().replace(/[^a-z0-9]+/g, \"-\");\n  return org + \"-\" + stamp(job.createdAt) + extensionFor(job);\n}\n\nexport function isPersonal(user: User): boolean {\n  return user.orgId === null;\n}\n"
+  }
+}

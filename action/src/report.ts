@@ -5,6 +5,7 @@
  */
 import { outlierSignal, type FindingGroup, type ModelFinding } from "../../src/lib/consensus";
 import { redTeamLabel, type RedTeamResult } from "../../src/lib/redteam";
+import { inlineEscape } from "./comments";
 
 export type Severity = "high" | "medium" | "low";
 export type FailOnSeverity = "none" | Severity;
@@ -165,7 +166,7 @@ export function renderSummary(
     const outlier = outlierSignal(group);
     const verdict = redTeam?.[i];
     const label = verdict ? redTeamLabel(verdict) : undefined;
-    lines.push(`### [${group.severity.toUpperCase()}] ${group.title}`);
+    lines.push(`### [${group.severity.toUpperCase()}] ${inlineEscape(group.title)}`);
     lines.push("");
     lines.push(
       `*${group.category} · ${group.models.length}/${totalModels} models agree` +
@@ -176,9 +177,13 @@ export function renderSummary(
 
     for (const finding of group.findings) {
       const location = findingLocation(finding);
-      lines.push(`- **${finding.model}**${location ? ` (${location})` : ""}: ${finding.description}`);
-      if (finding.assumption) lines.push(`  - Assumes: ${finding.assumption}`);
-      if (finding.rationale) lines.push(`  - Why: ${finding.rationale}`);
+      // Model-authored fields are escaped (S-11): a description holding
+      // "No findings.", a heading or </details> must not restructure the report.
+      lines.push(
+        `- **${inlineEscape(finding.model)}**${location ? ` (${inlineEscape(location)})` : ""}: ${inlineEscape(finding.description)}`
+      );
+      if (finding.assumption) lines.push(`  - Assumes: ${inlineEscape(finding.assumption)}`);
+      if (finding.rationale) lines.push(`  - Why: ${inlineEscape(finding.rationale)}`);
     }
 
     if (verdict && label) {

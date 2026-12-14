@@ -32942,6 +32942,221 @@ exports.pbkdf2 = pbkdf2;
 
 /***/ }),
 
+/***/ 59333:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.MAX_LINE_COMMENTS = exports.MAX_COMMENT_CHARS = exports.STICKY_MARKER = void 0;
+exports.inlineEscape = inlineEscape;
+exports.commentableLines = commentableLines;
+exports.buildLineComments = buildLineComments;
+exports.buildStickyBody = buildStickyBody;
+exports.STICKY_MARKER = "<!-- more-eyes:summary -->";
+/** GitHub's comment limit is 65,536 characters; leave room for the footer. */
+exports.MAX_COMMENT_CHARS = 60000;
+/** Line comments per run. More than this is noise nobody reads. */
+exports.MAX_LINE_COMMENTS = 20;
+/**
+ * Makes model-authored text inert inside markdown: one line, no HTML, no
+ * markdown syntax. Escapes rather than fences because titles and descriptions
+ * sit inline in sentences and headings, where a code fence would be wrong.
+ */
+function inlineEscape(text) {
+    return text
+        .replace(/\r?\n+/g, " ")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        // Only the characters that can start structure inline: emphasis, code,
+        // links and images, tables, strikethrough, and the escape itself.
+        .replace(/([\\`*_[\]|~])/g, "\\$1")
+        .replace(/@/g, "@​")
+        .trim();
+}
+/**
+ * New-file line numbers a review comment may sit on: added and unchanged
+ * context lines inside the hunks. GitHub rejects a comment anywhere else.
+ */
+function commentableLines(hunkText) {
+    const lines = new Set();
+    let newLine = 0;
+    let inHunk = false;
+    for (const raw of hunkText.split("\n")) {
+        const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+        if (header) {
+            newLine = Number(header[1]);
+            inHunk = true;
+            continue;
+        }
+        if (!inHunk)
+            continue;
+        if (raw.startsWith("+")) {
+            lines.add(newLine);
+            newLine += 1;
+        }
+        else if (raw.startsWith(" ")) {
+            lines.add(newLine);
+            newLine += 1;
+        }
+        else if (raw.startsWith("-") || raw.startsWith("\\")) {
+            continue;
+        }
+    }
+    return lines;
+}
+/**
+ * One comment per qualifying group, placed on the first member finding whose
+ * file and line land inside the diff. Groups below minAgreement stay in the
+ * summary only: a line comment from a single model is the noise people learn
+ * to ignore.
+ */
+function buildLineComments(groups, files, totalModels, minAgreement) {
+    const allowed = new Map(files.map((file) => [file.path, commentableLines(file.hunkText)]));
+    const comments = [];
+    const singleFile = files.length === 1 ? files[0].path : null;
+    for (const group of groups) {
+        if (group.models.length < minAgreement)
+            continue;
+        const anchor = group.findings.find((finding) => {
+            const path = finding.file ?? singleFile;
+            return path && finding.line != null && allowed.get(path)?.has(finding.line);
+        });
+        if (!anchor)
+            continue;
+        const path = (anchor.file ?? singleFile);
+        const descriptions = group.findings.map((finding) => `- **${inlineEscape(finding.model)}**: ${inlineEscape(finding.description)}`);
+        comments.push({
+            path,
+            line: anchor.line,
+            side: "RIGHT",
+            body: [
+                `**More Eyes · ${group.severity.toUpperCase()} · ${group.category}** · ${group.models.length}/${totalModels} models agree`,
+                "",
+                `**${inlineEscape(group.title)}**`,
+                "",
+                ...descriptions,
+            ].join("\n"),
+        });
+        if (comments.length >= exports.MAX_LINE_COMMENTS)
+            break;
+    }
+    return comments;
+}
+/** The sticky comment body: marker, the summary, and a size guard. */
+function buildStickyBody(summaryMarkdown, runUrl) {
+    const footer = `\n\n<sub>Updated by More Eyes on each push. [Full run](${runUrl})</sub>`;
+    let body = `${exports.STICKY_MARKER}\n${summaryMarkdown}`;
+    if (body.length + footer.length > exports.MAX_COMMENT_CHARS) {
+        body = `${body.slice(0, exports.MAX_COMMENT_CHARS - footer.length - 80)}\n\n…(cut to fit; the full report is in the run summary)`;
+    }
+    return body + footer;
+}
+
+
+/***/ }),
+
+/***/ 40788:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+/**
+ * Repo-aware context for a review batch: the full current text of each file
+ * the batch changes, plus the repository's own review rules.
+ *
+ * A diff shows only changed lines and a few around them. Many real bugs need
+ * the rest of the file to see: the function a new call bypasses, the check
+ * that already exists two screens up, the type a value really has. Handing the
+ * models the whole file closes most of that gap for the price of more input
+ * tokens.
+ *
+ * Everything here comes from the pull request's own checkout, so it is exactly
+ * as untrusted as the diff: it is embedded inside <me-submission> and escaped
+ * by buildUserPrompt like everything else.
+ *
+ * Pure apart from the injected `readFile`, so it is testable without a checkout.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.RULE_FILES = void 0;
+exports.batchPaths = batchPaths;
+exports.isSafeRepoPath = isSafeRepoPath;
+exports.buildFileContext = buildFileContext;
+exports.buildRules = buildRules;
+/** Files read, in order, for the repository's review rules. First hits win. */
+exports.RULE_FILES = ["REVIEW.md", ".github/REVIEW.md", "CLAUDE.md", "AGENTS.md"];
+/** The repo-relative paths a batch covers, from its synthetic diff headers. */
+function batchPaths(batch) {
+    const paths = [];
+    for (const rendered of batch) {
+        const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(rendered);
+        if (match)
+            paths.push(match[2]);
+    }
+    return paths;
+}
+/**
+ * Rejects anything that could read outside the checkout. Paths come from the
+ * diff, which the PR author controls.
+ */
+function isSafeRepoPath(repoPath) {
+    if (!repoPath || repoPath.startsWith("/") || repoPath.includes("\0"))
+        return false;
+    return !repoPath.split("/").some((part) => part === ".." || part === "");
+}
+/**
+ * Full text of each changed file, each capped at `perFileMax` and all of them
+ * at `totalMax`. Deleted or unreadable files are skipped. Returns "" when there
+ * is nothing to add, so callers can leave the block out entirely.
+ */
+function buildFileContext(paths, readFile, totalMax, perFileMax = Math.max(1, Math.floor(totalMax / 2))) {
+    if (totalMax <= 0)
+        return "";
+    const parts = [];
+    let used = 0;
+    for (const repoPath of paths) {
+        if (!isSafeRepoPath(repoPath))
+            continue;
+        const text = readFile(repoPath);
+        if (text === null || text.includes("\0"))
+            continue;
+        const room = Math.min(perFileMax, totalMax - used);
+        if (room <= 200)
+            break;
+        const body = text.length > room ? `${text.slice(0, room)}\n[truncated]` : text;
+        const numbered = body
+            .split("\n")
+            .map((line, i) => `${String(i + 1).padStart(5)}  ${line}`)
+            .join("\n");
+        parts.push(`=== ${repoPath} (current version, line-numbered) ===\n${numbered}`);
+        used += body.length;
+    }
+    return parts.join("\n\n");
+}
+/** The first rule files found, capped at `max` characters in total. */
+function buildRules(readFile, max) {
+    if (max <= 0)
+        return "";
+    const parts = [];
+    let used = 0;
+    for (const repoPath of exports.RULE_FILES) {
+        const text = readFile(repoPath);
+        if (!text || !text.trim())
+            continue;
+        const room = max - used;
+        if (room <= 200)
+            break;
+        const body = text.length > room ? `${text.slice(0, room)}\n[truncated]` : text;
+        parts.push(`=== ${repoPath} ===\n${body}`);
+        used += body.length;
+    }
+    return parts.join("\n\n");
+}
+
+
+/***/ }),
+
 /***/ 19952:
 /***/ ((__unused_webpack_module, exports) => {
 
@@ -32958,8 +33173,10 @@ exports.pbkdf2 = pbkdf2;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.DEFAULT_EXCLUDE_GLOBS = void 0;
 exports.parseDiffFiles = parseDiffFiles;
+exports.matchesGlob = matchesGlob;
 exports.filterFiles = filterFiles;
 exports.chunkFiles = chunkFiles;
+exports.highRiskFiles = highRiskFiles;
 /** Mirrors the design doc's stated default excludes: lockfiles, generated/vendored code. */
 /**
  * Files not worth spending a model call on: lockfiles, build output, vendored
@@ -33147,6 +33364,16 @@ function chunkFiles(files, maxChars) {
     flush();
     return batches;
 }
+/**
+ * Which changed files fall under the high-risk globs (auth, money, workflows,
+ * dependency files...). Empty globs mean the feature is off. Uses the same
+ * glob rules as include/exclude.
+ */
+function highRiskFiles(files, globs) {
+    if (globs.length === 0)
+        return [];
+    return files.filter((file) => globs.some((glob) => matchesGlob(file.path, glob))).map((file) => file.path);
+}
 
 
 /***/ }),
@@ -33191,6 +33418,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.run = run;
+const node_fs_1 = __nccwpck_require__(73024);
 const promises_1 = __nccwpck_require__(51455);
 const node_path_1 = __nccwpck_require__(76760);
 const core = __importStar(__nccwpck_require__(37484));
@@ -33198,6 +33426,8 @@ const github = __importStar(__nccwpck_require__(93228));
 const consensus_1 = __nccwpck_require__(22190);
 const redteam_1 = __nccwpck_require__(79419);
 const review_1 = __nccwpck_require__(74369);
+const comments_1 = __nccwpck_require__(59333);
+const context_1 = __nccwpck_require__(40788);
 const diff_1 = __nccwpck_require__(19952);
 const report_1 = __nccwpck_require__(70665);
 const source_1 = __nccwpck_require__(4998);
@@ -33215,6 +33445,28 @@ async function writeSkipSummary(reason) {
         .write();
     core.setOutput("skipped", "true");
     core.setOutput("findings_count", "0");
+}
+/**
+ * Reads a repo file from the checkout, or null. Refuses symlinks and anything
+ * that resolves outside the workspace: the PR author controls these paths, and
+ * a symlink to a runner file would otherwise ship it to the model providers.
+ */
+function checkoutReader(workspace) {
+    const root = (0, node_fs_1.realpathSync)(workspace);
+    return (repoPath) => {
+        try {
+            const full = (0, node_path_1.join)(root, repoPath);
+            if ((0, node_fs_1.lstatSync)(full).isSymbolicLink())
+                return null;
+            const real = (0, node_fs_1.realpathSync)(full);
+            if (real !== root && !real.startsWith(root + node_path_1.sep))
+                return null;
+            return (0, node_fs_1.readFileSync)(real, "utf8");
+        }
+        catch {
+            return null;
+        }
+    };
 }
 async function run() {
     const apiKey = core.getInput("openrouter_api_key");
@@ -33269,19 +33521,21 @@ async function run() {
     // BYOK: the consumer's own key, read into the environment the shared
     // provider clients already expect (same contract as the MCP server).
     process.env.OPENROUTER_API_KEY = apiKey;
-    const modelIds = parseList(core.getInput("models"));
+    let modelIds = parseList(core.getInput("models"));
     const maxChars = Number(core.getInput("max_chars")) || 30000;
     const include = parseList(core.getInput("include"));
     const exclude = parseList(core.getInput("exclude"));
     const failOnSeverity = (core.getInput("fail_on_severity") || "none");
     const minAgreement = Number(core.getInput("min_agreement")) || 2;
     const minModels = Number(core.getInput("min_models")) || 2;
+    const contextMode = (core.getInput("context") || "files").trim().toLowerCase();
+    const contextMax = Number(core.getInput("context_max_chars") || "40000");
+    const rulesMax = Number(core.getInput("rules_max_chars") || "6000");
     const maxBatches = Number(core.getInput("max_batches")) || 0;
     const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
     // Read by the shared library from the environment, same contract as the key.
-    const redteamModel = core.getInput("redteam_model").trim();
-    if (redteamModel)
-        process.env.REDTEAM_MODEL = redteamModel;
+    // Set after the risk tier is known, below.
+    let redteamModel = core.getInput("redteam_model").trim();
     const redteamCategories = core.getInput("redteam_categories").trim();
     if (redteamCategories)
         process.env.REDTEAM_CATEGORIES = redteamCategories;
@@ -33333,6 +33587,23 @@ async function run() {
         description = core.getInput("review_description") || pullRequest.title || "Pull request review";
     }
     const files = (0, diff_1.filterFiles)((0, diff_1.parseDiffFiles)(rawDiff), include, exclude);
+    // Risk tiers: a change touching a high-risk path gets the bigger roster and
+    // the red-team pass; everything else gets the cheaper default. Spend follows
+    // risk instead of every typo fix paying for six models.
+    const risky = (0, diff_1.highRiskFiles)(files, parseList(core.getInput("high_risk_paths")));
+    if (risky.length > 0) {
+        const highModels = parseList(core.getInput("high_risk_models"));
+        const highRedteam = core.getInput("high_risk_redteam_model").trim();
+        if (highModels.length > 0)
+            modelIds = highModels;
+        if (highRedteam)
+            redteamModel = highRedteam;
+        core.info(`High-risk change (${risky.slice(0, 5).join(", ")}${risky.length > 5 ? ", ..." : ""}): full review.`);
+        core.summary.addRaw(`> **High-risk change:** touches ${risky.length} high-risk file(s), so the full roster reviewed it.\n\n`);
+    }
+    core.setOutput("risk", risky.length > 0 ? "high" : "normal");
+    if (redteamModel)
+        process.env.REDTEAM_MODEL = redteamModel;
     const { kept: batches, dropped } = (0, source_1.capBatches)((0, diff_1.chunkFiles)(files, maxChars), maxBatches);
     if (dropped > 0) {
         core.warning(`max_batches=${maxBatches}: ${dropped} batch(es) of the diff were NOT reviewed.`);
@@ -33344,16 +33615,28 @@ async function run() {
     const allGroups = [];
     // Index-aligned with allGroups: both are appended together, per batch.
     const allRedTeam = [];
+    // Context needs the PR's own files on disk. A diff_path run (release vetting)
+    // reviews someone else's code, so the checkout is the wrong source for it.
+    const workspace = process.env.GITHUB_WORKSPACE;
+    const reader = contextMode === "files" && source.kind === "pr" && workspace ? checkoutReader(workspace) : null;
+    const rules = reader ? (0, context_1.buildRules)(reader, Number.isFinite(rulesMax) ? rulesMax : 6000) : "";
+    if (reader)
+        core.info(`Context: changed files${rules ? " + repo rules" : ""}`);
     // Successful model reviews per batch, for evaluateCoverage.
     const okPerBatch = [];
     for (const batch of batches) {
         const code = batch.join("\n\n");
+        const context = reader
+            ? (0, context_1.buildFileContext)((0, context_1.batchPaths)(batch), reader, Number.isFinite(contextMax) ? contextMax : 40000)
+            : "";
         const reviews = await (0, review_1.reviewWithModels)(modelIds, {
             title,
             description,
             language: "mixed",
             code,
             format: "diff",
+            ...(context ? { context } : {}),
+            ...(rules ? { rules } : {}),
         });
         okPerBatch.push(reviews.filter((review) => review.status === "ok").length);
         for (const review of reviews) {
@@ -33402,9 +33685,8 @@ async function run() {
         core.summary.addRaw(`> **Partial review.** ${dropped} batch(es) of the diff were over \`max_batches\`=${maxBatches} ` +
             "and were not reviewed. Treat what follows as covering only part of the change.\n\n");
     }
-    await core.summary
-        .addRaw((0, report_1.renderSummary)(allGroups, modelIds.length, allRedTeam))
-        .write();
+    const summaryMarkdown = (0, report_1.renderSummary)(allGroups, modelIds.length, allRedTeam);
+    await core.summary.addRaw(summaryMarkdown).write();
     core.setOutput("findings_count", String(allGroups.length));
     core.setOutput("skipped", "false");
     // A truncated run reviewed only part of the diff, so it never reports
@@ -33436,6 +33718,48 @@ async function run() {
         catch (err) {
             // A missing report must not change the review's verdict.
             core.warning(`Could not write report_path ${reportPath}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
+    // PR comments. Best effort: a token without pull-requests: write (fork PRs,
+    // or a workflow that never granted it) gets a warning, never a changed verdict.
+    const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
+    if (source.kind === "pr" && token && commentMode !== "none") {
+        const octokit = github.getOctokit(token);
+        const { owner, repo } = context.repo;
+        const issue_number = pullRequest.number;
+        const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${owner}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID ?? ""}`;
+        if (commentMode === "summary" || commentMode === "both") {
+            try {
+                const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
+                const body = (0, comments_1.buildStickyBody)(header + summaryMarkdown, runUrl);
+                const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+                const mine = existing.find((comment) => comment.body?.startsWith(comments_1.STICKY_MARKER));
+                if (mine)
+                    await octokit.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+                else
+                    await octokit.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+            catch (err) {
+                core.warning(`Could not post the summary comment: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
+        if (commentMode === "inline" || commentMode === "both") {
+            const lineComments = (0, comments_1.buildLineComments)(allGroups, files, modelIds.length, minAgreement);
+            if (lineComments.length > 0) {
+                try {
+                    await octokit.rest.pulls.createReview({
+                        owner,
+                        repo,
+                        pull_number: issue_number,
+                        commit_id: pullRequest.head.sha,
+                        event: "COMMENT",
+                        comments: lineComments,
+                    });
+                }
+                catch (err) {
+                    core.warning(`Could not post line comments: ${err instanceof Error ? err.message : String(err)}`);
+                }
+            }
         }
     }
     // Checked before findings: "the reviewers never ran" outranks anything they
@@ -33476,6 +33800,7 @@ exports.buildReport = buildReport;
  */
 const consensus_1 = __nccwpck_require__(22190);
 const redteam_1 = __nccwpck_require__(79419);
+const comments_1 = __nccwpck_require__(59333);
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
 /**
  * Did a review actually happen? Separate from evaluateGate on purpose: that one
@@ -33580,7 +33905,7 @@ function renderSummary(groups, totalModels, redTeam) {
         const outlier = (0, consensus_1.outlierSignal)(group);
         const verdict = redTeam?.[i];
         const label = verdict ? (0, redteam_1.redTeamLabel)(verdict) : undefined;
-        lines.push(`### [${group.severity.toUpperCase()}] ${group.title}`);
+        lines.push(`### [${group.severity.toUpperCase()}] ${(0, comments_1.inlineEscape)(group.title)}`);
         lines.push("");
         lines.push(`*${group.category} · ${group.models.length}/${totalModels} models agree` +
             `${outlier ? ` · ${outlier}` : ""}` +
@@ -33588,11 +33913,13 @@ function renderSummary(groups, totalModels, redTeam) {
         lines.push("");
         for (const finding of group.findings) {
             const location = findingLocation(finding);
-            lines.push(`- **${finding.model}**${location ? ` (${location})` : ""}: ${finding.description}`);
+            // Model-authored fields are escaped (S-11): a description holding
+            // "No findings.", a heading or </details> must not restructure the report.
+            lines.push(`- **${(0, comments_1.inlineEscape)(finding.model)}**${location ? ` (${(0, comments_1.inlineEscape)(location)})` : ""}: ${(0, comments_1.inlineEscape)(finding.description)}`);
             if (finding.assumption)
-                lines.push(`  - Assumes: ${finding.assumption}`);
+                lines.push(`  - Assumes: ${(0, comments_1.inlineEscape)(finding.assumption)}`);
             if (finding.rationale)
-                lines.push(`  - Why: ${finding.rationale}`);
+                lines.push(`  - Why: ${(0, comments_1.inlineEscape)(finding.rationale)}`);
         }
         if (verdict && label) {
             lines.push("");
@@ -34689,6 +35016,15 @@ exports.SYSTEM_PROMPT = [
     "context for understanding it, not additional code to flag on their own. Cite",
     "line numbers from the new-file side of each hunk.",
     "",
+    "When the submission includes <me-context>, it holds the full current version",
+    "of the changed files, line-numbered. Use it to understand the change: what a",
+    "function already checks, how a value is defined, what callers in the same file",
+    "rely on. Report only problems the change introduces or touches, not old code",
+    "elsewhere in those files, and cite new-file line numbers.",
+    "",
+    "When the submission includes <me-rules>, it holds the repository's own",
+    "conventions. A change that breaks one of them is a finding; cite the rule.",
+    "",
     "When the submission's <me-format> is unified-diff and spans more than one file,",
     "set each finding's `file` to the repo-relative path (from the diff header)",
     "that finding is about.",
@@ -34750,6 +35086,8 @@ function buildUserPrompt(input) {
         "<me-code>",
         escapeForPrompt(input.code),
         "</me-code>",
+        ...(input.rules ? ["<me-rules>", escapeForPrompt(input.rules), "</me-rules>"] : []),
+        ...(input.context ? ["<me-context>", escapeForPrompt(input.context), "</me-context>"] : []),
         "</me-submission>",
     ].join("\n");
 }

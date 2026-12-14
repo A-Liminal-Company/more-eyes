@@ -1,0 +1,22 @@
+{
+  "id": "null-deref-empty-rows",
+  "title": "Look up a user's email by id",
+  "description": "Adds a small helper used by the notification worker.",
+  "diff": "diff --git a/src/services/emails.ts b/src/services/emails.ts\n--- a/src/services/emails.ts\n+++ b/src/services/emails.ts\n@@ -1,7 +1,15 @@\n import { db } from \"../db\";\n \n export async function userExists(userId: string): Promise<boolean> {\n   const rows = await db.query(\"SELECT 1 FROM users WHERE id = $1\", [userId]);\n   return rows.length > 0;\n }\n \n+export async function getEmailForUser(userId: string): Promise<string> {\n+  const rows = await db.query<{ email: string }>(\"SELECT email FROM users WHERE id = $1\", [userId]);\n+  return rows[0].email.toLowerCase();\n+}\n+\n+export function isCorporate(email: string): boolean {\n+  return email.endsWith(\"@example.com\");\n+}\n",
+  "bug": {
+    "file": "src/services/emails.ts",
+    "lines": [
+      10,
+      10
+    ],
+    "keywords": [
+      "undefined",
+      "null",
+      "empty",
+      "no rows",
+      "not found",
+      "rows[0]"
+    ],
+    "category": "bug"
+  }
+}

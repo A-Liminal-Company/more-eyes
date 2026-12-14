@@ -67,6 +67,22 @@ through `env:` as shown above.
 | `redteam_categories` | `security,bug,reliability` | Which categories are worth an exploit attempt. Widening to `performance,style` mostly buys calls with no exploit to find. |
 | `redteam_max_findings` | `10` | Ceiling on exploit attempts for the whole run. A large diff is reviewed in batches; this budget is shared across them, so it bounds the run's cost regardless of how many batches the diff splits into. |
 
+### Context, risk tiers and comments
+
+- **Context** (`context: files`, the default): with `actions/checkout` before
+  the step, each batch also carries the full current text of the files it
+  changes (line-numbered, `context_max_chars` per batch) and the repo's review
+  rules (`REVIEW.md`, `.github/REVIEW.md`, `CLAUDE.md`, `AGENTS.md`, up to
+  `rules_max_chars`). Symlinks and paths outside the checkout are never read.
+  Expect roughly 2-3x the input tokens. Set `context: none` for diff only.
+- **Risk tiers**: set `high_risk_paths` (globs) and `high_risk_models` /
+  `high_risk_redteam_model`. A change touching those paths gets the bigger
+  roster and the red-team pass; everything else runs `models` alone.
+- **Comments** (`comment_mode: both`, the default, needs
+  `permissions: pull-requests: write`): one summary comment updated in place
+  on each push, and line comments for findings at least `min_agreement` models
+  share. Model-written text is escaped so it cannot restructure either.
+
 ### Demonstrability
 
 With `redteam_model` set, each reported finding gets one adversarial follow-up

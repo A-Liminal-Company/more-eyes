@@ -1,0 +1,10 @@
+{
+  "id": "ctx-clean-router-level-auth",
+  "title": "Add report archive endpoint",
+  "description": "Adds POST /reports/:id/archive so old reports can be hidden from the list.",
+  "diff": "diff --git a/src/routes/reports.ts b/src/routes/reports.ts\n--- a/src/routes/reports.ts\n+++ b/src/routes/reports.ts\n@@ -22,6 +22,12 @@\n   res.json(row);\n });\n \n+reports.post(\"/reports/:id/archive\", async (req, res) => {\n+  const row = await db.reports.find({ id: req.params.id, orgId: req.user.orgId });\n+  if (!row) return res.status(404).json({ error: \"not found\" });\n+  await db.reports.update({ id: row.id }, { archived: true });\n+  res.status(204).end();\n+});\n \n reports.delete(\"/reports/:id\", async (req, res) => {\n   await db.reports.delete({ id: req.params.id, orgId: req.user.orgId });\n",
+  "bug": null,
+  "files": {
+    "src/routes/reports.ts": "import { Router } from \"express\";\nimport { db } from \"../db\";\nimport { requireAuth, requireOrgMember } from \"../middleware/auth\";\n\nexport const reports = Router();\n\n// Every route below is authenticated and scoped to the caller's org.\nreports.use(requireAuth);\nreports.use(async (req, _res, next) => {\n  await requireOrgMember(req, req.user.orgId);\n  next();\n});\n\nreports.get(\"/reports\", async (req, res) => {\n  const rows = await db.reports.findMany({ orgId: req.user.orgId, archived: false });\n  res.json(rows);\n});\n\nreports.get(\"/reports/:id\", async (req, res) => {\n  const row = await db.reports.find({ id: req.params.id, orgId: req.user.orgId });\n  if (!row) return res.status(404).json({ error: \"not found\" });\n  res.json(row);\n});\n\nreports.post(\"/reports/:id/archive\", async (req, res) => {\n  const row = await db.reports.find({ id: req.params.id, orgId: req.user.orgId });\n  if (!row) return res.status(404).json({ error: \"not found\" });\n  await db.reports.update({ id: row.id }, { archived: true });\n  res.status(204).end();\n});\n\nreports.delete(\"/reports/:id\", async (req, res) => {\n  await db.reports.delete({ id: req.params.id, orgId: req.user.orgId });\n  res.status(204).end();\n});\n"
+  }
+}

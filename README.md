@@ -184,9 +184,29 @@ roster is health-checked and the catalogue is scanned for newer models:
   failed or a candidate was added in the last 14 days; quiet weeks stay quiet.
 - **Cost.** Two reviews per model, roughly $0.30 to $1 a week.
 
+- **Outage.** If no model returns a review at all (a dead key, an account
+  problem), the report adds a `MODEL_WATCH_OUTAGE` line, the run turns red, and
+  an email goes out when `RESEND_API_KEY`, `ALERT_EMAIL_FROM` and
+  `ALERT_EMAIL_TO` are set as repository secrets. A dead key once went seven
+  weeks unnoticed with only the issue to show for it.
+
 Adding a model to the roster remains a human PR. Locally:
 `OPENROUTER_API_KEY=... npm run watch:models -- --json out.json` (without a key,
 discovery runs and health is skipped).
+
+## Bug bank
+
+`bench/cases/` holds small diffs with one planted bug each, plus clean ones
+that should draw no alarms. `npm run bench` runs every rostered model over them
+and prints a scoreboard: catch rate per model, false alarms on clean cases,
+and what the panel catches when two models must agree. It turns "the reviews
+seem better" into numbers, so a prompt, context or roster change is judged by
+its score. Cases prefixed `ctx-` carry the full changed files, and
+`npm run bench -- --context` sends them the way the Action does.
+
+`.github/workflows/bug-bank.yml` runs it every Wednesday (and by hand) and
+posts the scoreboard to one issue labelled `bug-bank`. Roughly $3-8 a run for
+the whole roster. A new case is one JSON file; `npm test` validates them all.
 
 ## Commands
 
@@ -197,6 +217,7 @@ npm run lint           # eslint
 npm run build          # production build
 npm run check:models   # verify the registry against OpenRouter's catalogue
 npm run watch:models   # health-check the roster and list new candidate models
+npm run bench          # score every model against the bug bank
 ```
 
 CI runs typecheck, lint, tests, the jurisdiction check, and build on every push
@@ -398,13 +419,16 @@ server costs nothing against this app's OpenRouter budget and vice versa.
 
 ## GitHub Action
 
-`action/` runs the same engine on pull requests: it reviews the PR diff and
-writes a job summary with agreement counts, optionally failing the run only
-for corroborated high-severity findings. Also bring-your-own-key, via the
-consuming repo's secrets — see [`action/README.md`](action/README.md) for
-usage and [`docs/pr-action-design.md`](docs/pr-action-design.md) for the
-design, including the parts not built yet (sticky-comment delta, inline
-comments). This repo dogfoods it on its own PRs via
+`action/` runs the same engine on pull requests. It reviews the PR diff with
+the full text of each changed file and the repo's own rules (`REVIEW.md`,
+`CLAUDE.md`, `AGENTS.md`) as context, posts one summary comment that updates on
+each push plus line comments for findings two or more models share, and fails
+as "not reviewed" when too few models actually answered. Risky paths can get a
+bigger roster and the red-team pass while ordinary changes stay cheap. Also
+bring-your-own-key, via the consuming repo's secrets — see
+[`action/README.md`](action/README.md) for usage and
+[`docs/pr-action-design.md`](docs/pr-action-design.md) for the design,
+including the part not built yet (the cross-push delta in the sticky comment). This repo dogfoods it on its own PRs via
 `.github/workflows/consensus-review.yml`.
 
 ## Review status

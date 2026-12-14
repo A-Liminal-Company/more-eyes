@@ -5,6 +5,10 @@ on:
 
 permissions:
   contents: read
+  # One summary comment updated in place, plus line comments on agreed
+  # findings. Fork PRs get a read-only token whatever this says, and the
+  # action only warns when it cannot comment.
+  pull-requests: write
 
 jobs:
   review:
@@ -23,24 +27,22 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
-          # The whole roster, not the action's three-model default. This
-          # workflow is the only place the full set runs against real traffic,
-          # so it is also where a model that cannot honour the forced
-          # tool_choice contract, or that provider.only leaves unroutable,
-          # shows up as a recorded failure instead of a surprise in the app.
-          models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5,mistral-large-3,nova-2-lite
+          # Risk tiers. Ordinary changes get three models; anything touching
+          # auth, the provider layer, the API, workflows, the action itself or
+          # dependencies gets the whole roster plus the red-team pass. This is
+          # still where the full set meets real traffic, now only where the
+          # extra spend buys something.
+          models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash
+          high_risk_paths: .github/**,action/**,scripts/send-alert.sh,src/proxy.ts,src/lib/access-token.ts,src/lib/client-key.ts,src/lib/rate-limit.ts,src/lib/provider-policy.ts,src/lib/providers/**,src/app/api/**,prisma/**,**/package.json
+          high_risk_models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5,mistral-large-3,nova-2-lite
+          high_risk_redteam_model: anthropic/claude-sonnet-5
           # A 500-line changelog reviewed by seven models is spend with no
           # finding at the end of it. README and CONTRIBUTING stay in — they
           # carry claims about the code that a reviewer can catch contradicting.
           exclude: package-lock.json,*.lock,dist/**,**/dist/**,*.min.*,vendor/**,**/vendor/**,vendored/**,**/vendored/**,node_modules/**,**/node_modules/**,CODE_REVIEW.md
-          # Dogfoods the red-team pass, which otherwise only ever runs in the
-          # web app. Costs one call per finding that survives the focused
-          # view, bounded by redteam_max_findings (default 10), so a PR that
-          # turns up nothing worth exploiting costs nothing extra.
-          redteam_model: anthropic/claude-sonnet-5
-          # Of the six, at least three must return a review for every batch,
-          # or the check fails as "not reviewed" instead of passing on silence.
-          min_models: "3"
+          # At least two models must return a review for every batch, or the
+          # check fails as "not reviewed" instead of passing on silence.
+          min_models: "2"
 
       # Only for "not reviewed", not for findings: that is the failure that
       # used to pass green. Needs the action's own copy of the alert script,

@@ -1,0 +1,7 @@
+{
+  "id": "clean-python-collect-errors",
+  "title": "Collect validation errors across rows",
+  "description": "Adds collect_errors and validate_rows to gather messages from failed row validations.",
+  "diff": "diff --git a/app/validation.py b/app/validation.py\n--- a/app/validation.py\n+++ b/app/validation.py\n@@ -1,9 +1,22 @@\n from dataclasses import dataclass\n \n \n @dataclass\n class Result:\n     ok: bool\n     message: str = \"\"\n \n \n+def collect_errors(result: Result, errors=None):\n+    if errors is None:\n+        errors = []\n+    if not result.ok:\n+        errors.append(result.message)\n+    return errors\n+\n+\n+def validate_rows(rows, check):\n+    errors = []\n+    for row in rows:\n+        collect_errors(check(row), errors)\n+    return errors\n",
+  "bug": null
+}

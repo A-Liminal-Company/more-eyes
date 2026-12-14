@@ -1,0 +1,22 @@
+{
+  "id": "token-logged-refresh",
+  "title": "Add OAuth token refresh helper",
+  "description": "Adds refreshAccessToken, which exchanges the refresh token for a new access token.",
+  "diff": "diff --git a/src/auth/refresh.ts b/src/auth/refresh.ts\n--- a/src/auth/refresh.ts\n+++ b/src/auth/refresh.ts\n@@ -1,5 +1,18 @@\n import { logger } from \"../lib/logger\";\n import type { Session } from \"../types\";\n \n const TOKEN_URL = \"https://auth.example.com/oauth/token\";\n \n+export async function refreshAccessToken(session: Session) {\n+  const res = await fetch(TOKEN_URL, {\n+    method: \"POST\",\n+    body: new URLSearchParams({ grant_type: \"refresh_token\", refresh_token: session.refreshToken }),\n+  });\n+  if (!res.ok) {\n+    throw new Error(\"refresh failed: \" + res.status);\n+  }\n+  const data = await res.json();\n+  logger.info(\"token refresh complete\", { status: res.status, data });\n+  session.accessToken = data.access_token;\n+  return session;\n+}\n",
+  "bug": {
+    "file": "src/auth/refresh.ts",
+    "lines": [
+      15,
+      15
+    ],
+    "keywords": [
+      "log",
+      "secret",
+      "token",
+      "sensitive",
+      "credential",
+      "leak"
+    ],
+    "category": "security"
+  }
+}

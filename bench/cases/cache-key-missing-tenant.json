@@ -1,0 +1,22 @@
+{
+  "id": "cache-key-missing-tenant",
+  "title": "Cache tenant reports in Redis",
+  "description": "Caches rendered reports for five minutes to cut database load on the dashboard.",
+  "diff": "diff --git a/src/services/reports.ts b/src/services/reports.ts\n--- a/src/services/reports.ts\n+++ b/src/services/reports.ts\n@@ -1,4 +1,14 @@\n import { db } from \"../db\";\n import { redis } from \"../lib/redis\";\n import type { Report } from \"../types\";\n \n+export async function getReport(tenantId: string, slug: string): Promise<Report> {\n+  const key = \"report:\" + slug;\n+  const cached = await redis.get(key);\n+  if (cached) {\n+    return JSON.parse(cached) as Report;\n+  }\n+  const report = await db.reports.find({ tenantId, slug });\n+  await redis.set(key, JSON.stringify(report), \"EX\", 300);\n+  return report;\n+}\n",
+  "bug": {
+    "file": "src/services/reports.ts",
+    "lines": [
+      6,
+      6
+    ],
+    "keywords": [
+      "tenant",
+      "cache key",
+      "cross-tenant",
+      "another tenant",
+      "leak",
+      "namespace"
+    ],
+    "category": "security"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "clean-go-fetch-close-body",
+  "title": "Add URL fetch helper",
+  "description": "Adds fetchOne and fetchAll, which download URLs in order and return the bodies.",
+  "diff": "diff --git a/internal/fetch/fetch.go b/internal/fetch/fetch.go\n--- a/internal/fetch/fetch.go\n+++ b/internal/fetch/fetch.go\n@@ -1,9 +1,36 @@\n package fetch\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"io\"\n \t\"net/http\"\n )\n \n+func fetchOne(ctx context.Context, url string) ([]byte, error) {\n+\treq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)\n+\tif err != nil {\n+\t\treturn nil, err\n+\t}\n+\tresp, err := http.DefaultClient.Do(req)\n+\tif err != nil {\n+\t\treturn nil, err\n+\t}\n+\tdefer resp.Body.Close()\n+\tif resp.StatusCode != http.StatusOK {\n+\t\treturn nil, fmt.Errorf(\"fetch %s: status %d\", url, resp.StatusCode)\n+\t}\n+\treturn io.ReadAll(resp.Body)\n+}\n+\n+func fetchAll(ctx context.Context, urls []string) ([][]byte, error) {\n+\tout := make([][]byte, 0, len(urls))\n+\tfor _, u := range urls {\n+\t\tbody, err := fetchOne(ctx, u)\n+\t\tif err != nil {\n+\t\t\treturn nil, err\n+\t\t}\n+\t\tout = append(out, body)\n+\t}\n+\treturn out, nil\n+}\n",
+  "bug": null
+}

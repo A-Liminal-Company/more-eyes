@@ -1,0 +1,7 @@
+{
+  "id": "clean-docs-env-vars",
+  "title": "Document environment variables in the README",
+  "description": "Adds a configuration section listing the environment variables the app reads.",
+  "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -20,8 +20,21 @@\n ## Running locally\n \n npm install\n npm run dev\n \n+## Configuration\n+\n+The app reads these environment variables at startup:\n+\n+| Variable | Required | Description |\n+| --- | --- | --- |\n+| DATABASE_URL | yes | Postgres connection string |\n+| SESSION_SECRET | yes | Secret used to sign session cookies |\n+| UPLOAD_DIR | no | Directory for uploaded files, defaults to /var/data/uploads |\n+| LOG_LEVEL | no | One of debug, info, warn, error. Defaults to info |\n+\n+Copy .env.example to .env and fill in the required values before starting.\n+\n ## Tests\n \n npm test\n",
+  "bug": null
+}

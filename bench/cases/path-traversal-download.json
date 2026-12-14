@@ -1,0 +1,22 @@
+{
+  "id": "path-traversal-download",
+  "title": "Add file download route",
+  "description": "Lets users download files they uploaded earlier via GET /download?file=name.",
+  "diff": "diff --git a/src/routes/download.ts b/src/routes/download.ts\n--- a/src/routes/download.ts\n+++ b/src/routes/download.ts\n@@ -1,9 +1,18 @@\n import fs from \"node:fs\";\n import path from \"node:path\";\n import { Router } from \"express\";\n import { requireUser } from \"../middleware/auth\";\n \n const UPLOAD_DIR = process.env.UPLOAD_DIR ?? \"/var/data/uploads\";\n \n export const router = Router();\n \n+router.get(\"/download\", requireUser, (req, res) => {\n+  const name = String(req.query.file ?? \"\");\n+  const filePath = path.join(UPLOAD_DIR, name);\n+  if (!fs.existsSync(filePath)) {\n+    return res.status(404).end();\n+  }\n+  res.setHeader(\"Content-Disposition\", \"attachment\");\n+  fs.createReadStream(filePath).pipe(res);\n+});\n",
+  "bug": {
+    "file": "src/routes/download.ts",
+    "lines": [
+      12,
+      12
+    ],
+    "keywords": [
+      "path traversal",
+      "directory traversal",
+      "../",
+      "arbitrary file",
+      "path.join",
+      "sanitize"
+    ],
+    "category": "security"
+  }
+}

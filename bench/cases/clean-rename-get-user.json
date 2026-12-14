@@ -1,0 +1,7 @@
+{
+  "id": "clean-rename-get-user",
+  "title": "Rename getUser to findUserById",
+  "description": "Renames the lookup function and updates its callers; no behavior change.",
+  "diff": "diff --git a/src/services/users.ts b/src/services/users.ts\n--- a/src/services/users.ts\n+++ b/src/services/users.ts\n@@ -8,11 +8,11 @@\n import { db } from \"../db\";\n import type { User } from \"../types\";\n \n-export async function getUser(id: string): Promise<User | null> {\n+export async function findUserById(id: string): Promise<User | null> {\n   const row = await db.queryOne(\"SELECT id, email, name FROM users WHERE id = $1\", [id]);\n   return row ?? null;\n }\n \n export async function listUsers(): Promise<User[]> {\n   return db.query(\"SELECT id, email, name FROM users ORDER BY id\");\n }\ndiff --git a/src/routes/profile.ts b/src/routes/profile.ts\n--- a/src/routes/profile.ts\n+++ b/src/routes/profile.ts\n@@ -1,12 +1,12 @@\n import { Router } from \"express\";\n-import { getUser } from \"../services/users\";\n+import { findUserById } from \"../services/users\";\n \n export const router = Router();\n \n router.get(\"/profile/:id\", async (req, res) => {\n-  const user = await getUser(req.params.id);\n+  const user = await findUserById(req.params.id);\n   if (!user) {\n     return res.status(404).json({ error: \"not found\" });\n   }\n   res.json(user);\n });\n",
+  "bug": null
+}

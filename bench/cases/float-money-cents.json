@@ -1,0 +1,22 @@
+{
+  "id": "float-money-cents",
+  "title": "Create payment intent when an order is placed",
+  "description": "Adds chargeOrder, which computes the total with tax and creates a Stripe payment intent.",
+  "diff": "diff --git a/src/billing/charge.ts b/src/billing/charge.ts\n--- a/src/billing/charge.ts\n+++ b/src/billing/charge.ts\n@@ -1,6 +1,15 @@\n import Stripe from \"stripe\";\n import type { Order } from \"../types\";\n \n const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n const TAX_RATE = 0.0825;\n \n+export async function chargeOrder(order: Order) {\n+  const subtotal = order.items.reduce((sum, i) => sum + i.price * i.quantity, 0);\n+  const total = subtotal * (1 + TAX_RATE);\n+  return stripe.paymentIntents.create({\n+    amount: total * 100,\n+    currency: \"usd\",\n+    customer: order.customerId,\n+  });\n+}\n",
+  "bug": {
+    "file": "src/billing/charge.ts",
+    "lines": [
+      11,
+      11
+    ],
+    "keywords": [
+      "floating point",
+      "float",
+      "rounding",
+      "math.round",
+      "integer",
+      "cents"
+    ],
+    "category": "bug"
+  }
+}

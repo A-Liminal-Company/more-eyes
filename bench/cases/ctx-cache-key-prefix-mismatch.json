@@ -1,0 +1,26 @@
+{
+  "id": "ctx-cache-key-prefix-mismatch",
+  "title": "Cache project list per org",
+  "description": "Caches the project list for an org for ten minutes; writes already call invalidateOrg.",
+  "diff": "diff --git a/src/services/projectCache.ts b/src/services/projectCache.ts\n--- a/src/services/projectCache.ts\n+++ b/src/services/projectCache.ts\n@@ -28,6 +28,14 @@\n   return updated;\n }\n \n+export async function getOrgProjects(orgId: string): Promise<Project[]> {\n+  const key = \"projects:\" + orgId;\n+  const cached = await redis.get(key);\n+  if (cached) return JSON.parse(cached) as Project[];\n+  const rows = await db.projects.findMany({ orgId });\n+  await redis.set(key, JSON.stringify(rows), \"EX\", TTL_SECONDS);\n+  return rows;\n+}\n \n export async function archiveProject(orgId: string, id: string) {\n   await db.projects.update({ id, orgId }, { archived: true });\n",
+  "bug": {
+    "file": "src/services/projectCache.ts",
+    "lines": [
+      32,
+      32
+    ],
+    "keywords": [
+      "invalidate",
+      "prefix",
+      "key",
+      "stale",
+      "never cleared",
+      "mismatch",
+      "cache"
+    ],
+    "category": "logic"
+  },
+  "files": {
+    "src/services/projectCache.ts": "import { redis } from \"../lib/redis\";\nimport { db } from \"../db\";\nimport type { Project } from \"../types\";\n\nconst TTL_SECONDS = 600;\n\nfunction orgKey(orgId: string, part: string): string {\n  return \"org:\" + orgId + \":\" + part;\n}\n\nexport async function invalidateOrg(orgId: string): Promise<void> {\n  const keys = await redis.keys(orgKey(orgId, \"*\"));\n  if (keys.length > 0) await redis.del(...keys);\n}\n\nexport async function getOrgSettings(orgId: string) {\n  const key = orgKey(orgId, \"settings\");\n  const cached = await redis.get(key);\n  if (cached) return JSON.parse(cached);\n  const settings = await db.orgSettings.find({ orgId });\n  await redis.set(key, JSON.stringify(settings), \"EX\", TTL_SECONDS);\n  return settings;\n}\n\nexport async function renameProject(orgId: string, id: string, name: string) {\n  const updated = await db.projects.update({ id, orgId }, { name });\n  await invalidateOrg(orgId);\n  return updated;\n}\n\nexport async function getOrgProjects(orgId: string): Promise<Project[]> {\n  const key = \"projects:\" + orgId;\n  const cached = await redis.get(key);\n  if (cached) return JSON.parse(cached) as Project[];\n  const rows = await db.projects.findMany({ orgId });\n  await redis.set(key, JSON.stringify(rows), \"EX\", TTL_SECONDS);\n  return rows;\n}\n\nexport async function archiveProject(orgId: string, id: string) {\n  await db.projects.update({ id, orgId }, { archived: true });\n  await invalidateOrg(orgId);\n}\n"
+  }
+}

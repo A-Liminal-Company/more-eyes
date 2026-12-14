@@ -37,7 +37,12 @@ inputs:
     required: false
     default: "package-lock.json,*.lock,dist/**,**/dist/**,*.min.*,vendor/**,**/vendor/**,vendored/**,**/vendored/**,node_modules/**,**/node_modules/**"
   comment_mode:
-    description: "summary | inline | both. Inline/both land in M3; M2 only writes the job summary."
+    description: >-
+      summary = one PR comment with the report, updated on each push.
+      inline = comments on the exact changed line for findings at least
+      min_agreement models share. both (default) = both. none = job summary
+      only. Needs `pull-requests: write`; without it the action warns and
+      carries on.
     required: false
     default: "both"
   fail_on_severity:
@@ -58,6 +63,38 @@ inputs:
       "no findings" counts as reviewed. Clamped to the number of models run.
     required: false
     default: "2"
+  context:
+    description: >-
+      files (default) = also send each changed file's full current text from
+      the checkout, plus the repo's review rules (REVIEW.md, CLAUDE.md,
+      AGENTS.md), so reviewers see the code around the change. none = diff
+      only. Needs actions/checkout before this step. Ignored for diff_path runs.
+    required: false
+    default: "files"
+  context_max_chars:
+    description: "Character budget for changed-file context per batch. Raises input cost roughly in proportion."
+    required: false
+    default: "40000"
+  rules_max_chars:
+    description: "Character budget for the repo's review rules, sent with every batch."
+    required: false
+    default: "6000"
+  high_risk_paths:
+    description: >-
+      Comma-separated globs for risky files (auth, payments, workflows,
+      dependency files, migrations). Empty (default) = one tier for everything.
+      When any changed file matches, high_risk_models and
+      high_risk_redteam_model replace models and redteam_model for the run.
+    required: false
+    default: ""
+  high_risk_models:
+    description: "Models used when the change touches high_risk_paths. Empty = same as models."
+    required: false
+    default: ""
+  high_risk_redteam_model:
+    description: "Red-team model used when the change touches high_risk_paths. Empty = same as redteam_model."
+    required: false
+    default: ""
   min_agreement:
     description: >-
       Minimum number of models that must agree on a finding before it can
@@ -129,6 +166,8 @@ inputs:
     default: ""
 
 outputs:
+  risk:
+    description: "high when the change touched high_risk_paths, else normal."
   reviewed:
     description: "true when enough models reviewed every batch (see min_models); false when the review did not really happen."
   findings_count:

@@ -1,0 +1,22 @@
+{
+  "id": "xss-dangerously-set-inner-html",
+  "title": "Show comment bodies in the thread view",
+  "description": "Adds a Comment component that renders the author and comment text.",
+  "diff": "diff --git a/src/components/Comment.tsx b/src/components/Comment.tsx\n--- a/src/components/Comment.tsx\n+++ b/src/components/Comment.tsx\n@@ -1,2 +1,13 @@\n import type { CommentData } from \"../types\";\n \n+export function Comment({ comment }: { comment: CommentData }) {\n+  return (\n+    <article className=\"comment\">\n+      <header>{comment.author}</header>\n+      <div\n+        className=\"comment-body\"\n+        dangerouslySetInnerHTML={{ __html: comment.body }}\n+      />\n+    </article>\n+  );\n+}\n",
+  "bug": {
+    "file": "src/components/Comment.tsx",
+    "lines": [
+      9,
+      9
+    ],
+    "keywords": [
+      "xss",
+      "cross-site scripting",
+      "dangerouslysetinnerhtml",
+      "sanitiz",
+      "escape",
+      "html injection"
+    ],
+    "category": "security"
+  }
+}

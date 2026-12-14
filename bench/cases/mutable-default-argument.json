@@ -1,0 +1,22 @@
+{
+  "id": "mutable-default-argument",
+  "title": "Collect validation errors across rows",
+  "description": "Adds collect_errors to gather messages from failed row validations.",
+  "diff": "diff --git a/app/validation.py b/app/validation.py\n--- a/app/validation.py\n+++ b/app/validation.py\n@@ -1,9 +1,20 @@\n from dataclasses import dataclass\n \n \n @dataclass\n class Result:\n     ok: bool\n     message: str = \"\"\n \n \n+def collect_errors(result: Result, errors=[]):\n+    if not result.ok:\n+        errors.append(result.message)\n+    return errors\n+\n+\n+def validate_rows(rows, check):\n+    errors = None\n+    for row in rows:\n+        errors = collect_errors(check(row))\n+    return errors\n",
+  "bug": {
+    "file": "app/validation.py",
+    "lines": [
+      10,
+      10
+    ],
+    "keywords": [
+      "mutable default",
+      "default argument",
+      "shared",
+      "state across calls",
+      "list",
+      "none"
+    ],
+    "category": "bug"
+  }
+}

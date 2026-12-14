@@ -1,0 +1,22 @@
+{
+  "id": "n-plus-one-orders",
+  "title": "List orders together with customer details",
+  "description": "Adds listOrdersWithCustomers for the shop dashboard.",
+  "diff": "diff --git a/src/services/dashboard.ts b/src/services/dashboard.ts\n--- a/src/services/dashboard.ts\n+++ b/src/services/dashboard.ts\n@@ -1,2 +1,11 @@\n import { db } from \"../db\";\n \n+export async function listOrdersWithCustomers(shopId: string) {\n+  const orders = await db.query(\"SELECT * FROM orders WHERE shop_id = $1\", [shopId]);\n+  const result = [];\n+  for (const order of orders) {\n+    const customer = await db.queryOne(\"SELECT name, email FROM customers WHERE id = $1\", [order.customer_id]);\n+    result.push({ ...order, customer });\n+  }\n+  return result;\n+}\n",
+  "bug": {
+    "file": "src/services/dashboard.ts",
+    "lines": [
+      7,
+      7
+    ],
+    "keywords": [
+      "n+1",
+      "n + 1",
+      "query in a loop",
+      "join",
+      "batch",
+      "one query per"
+    ],
+    "category": "performance"
+  }
+}

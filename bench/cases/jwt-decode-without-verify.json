@@ -1,0 +1,22 @@
+{
+  "id": "jwt-decode-without-verify",
+  "title": "Add bearer token auth middleware",
+  "description": "Adds an Express middleware that reads the bearer token and sets req.userId.",
+  "diff": "diff --git a/src/middleware/bearer.ts b/src/middleware/bearer.ts\n--- a/src/middleware/bearer.ts\n+++ b/src/middleware/bearer.ts\n@@ -1,3 +1,13 @@\n import jwt from \"jsonwebtoken\";\n import type { NextFunction, Request, Response } from \"express\";\n \n+export function authenticate(req: Request, res: Response, next: NextFunction) {\n+  const header = req.headers.authorization ?? \"\";\n+  const token = header.replace(/^Bearer /, \"\");\n+  const claims = jwt.decode(token) as { sub: string; exp: number } | null;\n+  if (!claims || claims.exp * 1000 < Date.now()) {\n+    return res.status(401).json({ error: \"invalid token\" });\n+  }\n+  (req as Request & { userId?: string }).userId = claims.sub;\n+  next();\n+}\n",
+  "bug": {
+    "file": "src/middleware/bearer.ts",
+    "lines": [
+      7,
+      7
+    ],
+    "keywords": [
+      "jwt",
+      "signature",
+      "verify",
+      "decode",
+      "forged",
+      "unverified"
+    ],
+    "category": "security"
+  }
+}

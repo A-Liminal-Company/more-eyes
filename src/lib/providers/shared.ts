@@ -7,6 +7,13 @@ export type ReviewInput = {
   code: string;
   /** Defaults to "code" — callers that don't track format (e.g. mcp-server) omit it. */
   format?: "code" | "diff";
+  /**
+   * Optional: the full current text of the files the diff changes, for
+   * reference. Set by the GitHub Action when it runs in a checkout.
+   */
+  context?: string;
+  /** Optional: the repository's own review rules (REVIEW.md, CLAUDE.md, ...). */
+  rules?: string;
 };
 
 /** Per-attempt socket timeout handed to the provider SDKs. */
@@ -138,6 +145,15 @@ export const SYSTEM_PROMPT = [
   "context for understanding it, not additional code to flag on their own. Cite",
   "line numbers from the new-file side of each hunk.",
   "",
+  "When the submission includes <me-context>, it holds the full current version",
+  "of the changed files, line-numbered. Use it to understand the change: what a",
+  "function already checks, how a value is defined, what callers in the same file",
+  "rely on. Report only problems the change introduces or touches, not old code",
+  "elsewhere in those files, and cite new-file line numbers.",
+  "",
+  "When the submission includes <me-rules>, it holds the repository's own",
+  "conventions. A change that breaks one of them is a finding; cite the rule.",
+  "",
   "When the submission's <me-format> is unified-diff and spans more than one file,",
   "set each finding's `file` to the repo-relative path (from the diff header)",
   "that finding is about.",
@@ -201,6 +217,8 @@ export function buildUserPrompt(input: ReviewInput): string {
     "<me-code>",
     escapeForPrompt(input.code),
     "</me-code>",
+    ...(input.rules ? ["<me-rules>", escapeForPrompt(input.rules), "</me-rules>"] : []),
+    ...(input.context ? ["<me-context>", escapeForPrompt(input.context), "</me-context>"] : []),
     "</me-submission>",
   ].join("\n");
 }

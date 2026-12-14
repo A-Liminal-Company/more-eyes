@@ -1,5 +1,6 @@
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join, sep } from "node:path";
 import * as core from "@actions/core";
 import * as github from "@actions/github";
 import { groupFindings, type FindingGroup, type ModelFinding } from "../../src/lib/consensus";
@@ -12,7 +13,9 @@ import {
   type RedTeamResult,
 } from "../../src/lib/redteam";
 import { reviewWithModels } from "../../src/lib/review";
-import { chunkFiles, filterFiles, parseDiffFiles } from "./diff";
+import { buildLineComments, buildStickyBody, STICKY_MARKER } from "./comments";
+import { batchPaths, buildFileContext, buildRules, type ReadFile } from "./context";
+import { chunkFiles, filterFiles, highRiskFiles, parseDiffFiles } from "./diff";
 import {
   buildReport,
   evaluateCoverage,
@@ -38,6 +41,26 @@ async function writeSkipSummary(reason: string): Promise<void> {
     .write();
   core.setOutput("skipped", "true");
   core.setOutput("findings_count", "0");
+}
+
+/**
+ * Reads a repo file from the checkout, or null. Refuses symlinks and anything
+ * that resolves outside the workspace: the PR author controls these paths, and
+ * a symlink to a runner file would otherwise ship it to the model providers.
+ */
+function checkoutReader(workspace: string): ReadFile {
+  const root = realpathSync(workspace);
+  return (repoPath) => {
+    try {
+      const full = join(root, repoPath);
+      if (lstatSync(full).isSymbolicLink()) return null;
+      const real = realpathSync(full);
+      if (real !== root && !real.startsWith(root + sep)) return null;
+      return readFileSync(real, "utf8");
+    } catch {
+      return null;
+    }
+  };
 }
 
 export async function run(): Promise<void> {
@@ -98,19 +121,22 @@ export async function run(): Promise<void> {
   // provider clients already expect (same contract as the MCP server).
   process.env.OPENROUTER_API_KEY = apiKey;
 
-  const modelIds = parseList(core.getInput("models"));
+  let modelIds = parseList(core.getInput("models"));
   const maxChars = Number(core.getInput("max_chars")) || 30000;
   const include = parseList(core.getInput("include"));
   const exclude = parseList(core.getInput("exclude"));
   const failOnSeverity = (core.getInput("fail_on_severity") || "none") as FailOnSeverity;
   const minAgreement = Number(core.getInput("min_agreement")) || 2;
   const minModels = Number(core.getInput("min_models")) || 2;
+  const contextMode = (core.getInput("context") || "files").trim().toLowerCase();
+  const contextMax = Number(core.getInput("context_max_chars") || "40000");
+  const rulesMax = Number(core.getInput("rules_max_chars") || "6000");
   const maxBatches = Number(core.getInput("max_batches")) || 0;
   const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
 
   // Read by the shared library from the environment, same contract as the key.
-  const redteamModel = core.getInput("redteam_model").trim();
-  if (redteamModel) process.env.REDTEAM_MODEL = redteamModel;
+  // Set after the risk tier is known, below.
+  let redteamModel = core.getInput("redteam_model").trim();
   const redteamCategories = core.getInput("redteam_categories").trim();
   if (redteamCategories) process.env.REDTEAM_CATEGORIES = redteamCategories;
   const redteamMax = core.getInput("redteam_max_findings").trim();
@@ -161,6 +187,21 @@ export async function run(): Promise<void> {
   }
 
   const files = filterFiles(parseDiffFiles(rawDiff), include, exclude);
+
+  // Risk tiers: a change touching a high-risk path gets the bigger roster and
+  // the red-team pass; everything else gets the cheaper default. Spend follows
+  // risk instead of every typo fix paying for six models.
+  const risky = highRiskFiles(files, parseList(core.getInput("high_risk_paths")));
+  if (risky.length > 0) {
+    const highModels = parseList(core.getInput("high_risk_models"));
+    const highRedteam = core.getInput("high_risk_redteam_model").trim();
+    if (highModels.length > 0) modelIds = highModels;
+    if (highRedteam) redteamModel = highRedteam;
+    core.info(`High-risk change (${risky.slice(0, 5).join(", ")}${risky.length > 5 ? ", ..." : ""}): full review.`);
+    core.summary.addRaw(`> **High-risk change:** touches ${risky.length} high-risk file(s), so the full roster reviewed it.\n\n`);
+  }
+  core.setOutput("risk", risky.length > 0 ? "high" : "normal");
+  if (redteamModel) process.env.REDTEAM_MODEL = redteamModel;
   const { kept: batches, dropped } = capBatches(chunkFiles(files, maxChars), maxBatches);
   if (dropped > 0) {
     core.warning(
@@ -181,17 +222,29 @@ export async function run(): Promise<void> {
   // Index-aligned with allGroups: both are appended together, per batch.
   const allRedTeam: (RedTeamResult | undefined)[] = [];
 
+  // Context needs the PR's own files on disk. A diff_path run (release vetting)
+  // reviews someone else's code, so the checkout is the wrong source for it.
+  const workspace = process.env.GITHUB_WORKSPACE;
+  const reader = contextMode === "files" && source.kind === "pr" && workspace ? checkoutReader(workspace) : null;
+  const rules = reader ? buildRules(reader, Number.isFinite(rulesMax) ? rulesMax : 6000) : "";
+  if (reader) core.info(`Context: changed files${rules ? " + repo rules" : ""}`);
+
   // Successful model reviews per batch, for evaluateCoverage.
   const okPerBatch: number[] = [];
 
   for (const batch of batches) {
     const code = batch.join("\n\n");
+    const context = reader
+      ? buildFileContext(batchPaths(batch), reader, Number.isFinite(contextMax) ? contextMax : 40000)
+      : "";
     const reviews = await reviewWithModels(modelIds, {
       title,
       description,
       language: "mixed",
       code,
       format: "diff",
+      ...(context ? { context } : {}),
+      ...(rules ? { rules } : {}),
     });
 
     okPerBatch.push(reviews.filter((review) => review.status === "ok").length);
@@ -257,9 +310,8 @@ export async function run(): Promise<void> {
         "and were not reviewed. Treat what follows as covering only part of the change.\n\n"
     );
   }
-  await core.summary
-    .addRaw(renderSummary(allGroups, modelIds.length, allRedTeam))
-    .write();
+  const summaryMarkdown = renderSummary(allGroups, modelIds.length, allRedTeam);
+  await core.summary.addRaw(summaryMarkdown).write();
   core.setOutput("findings_count", String(allGroups.length));
   core.setOutput("skipped", "false");
 
@@ -293,6 +345,45 @@ export async function run(): Promise<void> {
     } catch (err) {
       // A missing report must not change the review's verdict.
       core.warning(`Could not write report_path ${reportPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // PR comments. Best effort: a token without pull-requests: write (fork PRs,
+  // or a workflow that never granted it) gets a warning, never a changed verdict.
+  const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
+  if (source.kind === "pr" && token && commentMode !== "none") {
+    const octokit = github.getOctokit(token);
+    const { owner, repo } = context.repo;
+    const issue_number = pullRequest!.number;
+    const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${owner}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID ?? ""}`;
+    if (commentMode === "summary" || commentMode === "both") {
+      try {
+        const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
+        const body = buildStickyBody(header + summaryMarkdown, runUrl);
+        const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+        const mine = existing.find((comment) => comment.body?.startsWith(STICKY_MARKER));
+        if (mine) await octokit.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+        else await octokit.rest.issues.createComment({ owner, repo, issue_number, body });
+      } catch (err) {
+        core.warning(`Could not post the summary comment: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (commentMode === "inline" || commentMode === "both") {
+      const lineComments = buildLineComments(allGroups, files, modelIds.length, minAgreement);
+      if (lineComments.length > 0) {
+        try {
+          await octokit.rest.pulls.createReview({
+            owner,
+            repo,
+            pull_number: issue_number,
+            commit_id: pullRequest!.head.sha,
+            event: "COMMENT",
+            comments: lineComments,
+          });
+        } catch (err) {
+          core.warning(`Could not post line comments: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     }
   }
 

@@ -1,0 +1,22 @@
+{
+  "id": "sql-delete-or-precedence",
+  "title": "Clean up stale API keys for org 42",
+  "description": "One-off migration removing revoked API keys and expired keys for org 42.",
+  "diff": "diff --git a/db/migrations/0042_cleanup_api_keys.sql b/db/migrations/0042_cleanup_api_keys.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/0042_cleanup_api_keys.sql\n@@ -0,0 +1,12 @@\n+-- Clean up stale API keys for org 42.\n+BEGIN;\n+\n+DELETE FROM api_keys\n+WHERE org_id = 42\n+  AND revoked_at IS NOT NULL\n+  OR expires_at < now();\n+\n+COMMIT;\n+\n+-- Keep the table statistics fresh after the bulk delete.\n+ANALYZE api_keys;\n",
+  "bug": {
+    "file": "db/migrations/0042_cleanup_api_keys.sql",
+    "lines": [
+      7,
+      7
+    ],
+    "keywords": [
+      "precedence",
+      "parentheses",
+      "all orgs",
+      "other orgs",
+      "every org",
+      "where clause"
+    ],
+    "category": "bug"
+  }
+}

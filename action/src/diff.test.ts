@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_EXCLUDE_GLOBS, chunkFiles, filterFiles, parseDiffFiles } from "./diff";
+import { DEFAULT_EXCLUDE_GLOBS, chunkFiles, filterFiles, highRiskFiles, parseDiffFiles } from "./diff";
 
 // A realistic multi-file unified diff, shaped like what the GitHub API
 // returns for `Accept: application/vnd.github.v3.diff` — one modified file,
@@ -256,5 +256,22 @@ describe("filterFiles — nested build output", () => {
     const match = actionYml.match(/default:\s*"([^"]*dist[^"]*)"/);
     expect(match, "exclude default not found in action.yml").toBeTruthy();
     expect(match![1].split(",")).toEqual(DEFAULT_EXCLUDE_GLOBS);
+  });
+});
+
+describe("highRiskFiles", () => {
+  const files = [
+    { path: "src/auth/session.ts", hunkText: "" },
+    { path: "README.md", hunkText: "" },
+    { path: ".github/workflows/ci.yml", hunkText: "" },
+  ];
+  it("is off with no globs", () => {
+    expect(highRiskFiles(files, [])).toEqual([]);
+  });
+  it("lists changed files under the risky globs", () => {
+    expect(highRiskFiles(files, ["**/auth/**", ".github/**"])).toEqual(["src/auth/session.ts", ".github/workflows/ci.yml"]);
+  });
+  it("leaves a docs-only change normal", () => {
+    expect(highRiskFiles([files[1]], ["**/auth/**", ".github/**"])).toEqual([]);
   });
 });
