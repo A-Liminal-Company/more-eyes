@@ -32948,12 +32948,24 @@ exports.pbkdf2 = pbkdf2;
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MAX_LINE_COMMENTS = exports.MAX_COMMENT_CHARS = exports.STICKY_MARKER = void 0;
+exports.MAX_LINE_COMMENTS = exports.MAX_COMMENT_CHARS = exports.LINE_COMMENT_MARKER = exports.STICKY_MARKER = void 0;
+exports.dedupeLineComments = dedupeLineComments;
 exports.inlineEscape = inlineEscape;
 exports.commentableLines = commentableLines;
 exports.buildLineComments = buildLineComments;
 exports.buildStickyBody = buildStickyBody;
 exports.STICKY_MARKER = "<!-- more-eyes:summary -->";
+/** Marks line comments so a later push can skip ones already posted. */
+exports.LINE_COMMENT_MARKER = "<!-- more-eyes:line -->";
+/**
+ * Drops line comments already on the PR at the same path and line with the
+ * same body, so each push adds only what is new instead of repeating itself.
+ */
+function dedupeLineComments(comments, existing) {
+    const key = (path, line, body) => `${path}\u0000${line ?? ""}\u0000${body}`;
+    const seen = new Set(existing.filter((comment) => comment.body.includes(exports.LINE_COMMENT_MARKER)).map((c) => key(c.path, c.line, c.body)));
+    return comments.filter((comment) => !seen.has(key(comment.path, comment.line, comment.body)));
+}
 /** GitHub's comment limit is 65,536 characters; leave room for the footer. */
 exports.MAX_COMMENT_CHARS = 60000;
 /** Line comments per run. More than this is noise nobody reads. */
@@ -32972,7 +32984,12 @@ function inlineEscape(text) {
         // Only the characters that can start structure inline: emphasis, code,
         // links and images, tables, strikethrough, and the escape itself.
         .replace(/([\\`*_[\]|~])/g, "\\$1")
-        .replace(/@/g, "@​")
+        .replace(/@/g, "@\u200b")
+        // No autolinks, issue cross-references or emoji shortcodes either.
+        .replace(/:\/\//g, ":\u200b//")
+        .replace(/\bwww\./gi, "www\u200b.")
+        .replace(/#(\d)/g, "#\u200b$1")
+        .replace(/:([a-z0-9_+-]+):/gi, ":\u200b$1:")
         .trim();
 }
 /**
@@ -33032,7 +33049,8 @@ function buildLineComments(groups, files, totalModels, minAgreement) {
             line: anchor.line,
             side: "RIGHT",
             body: [
-                `**More Eyes · ${group.severity.toUpperCase()} · ${group.category}** · ${group.models.length}/${totalModels} models agree`,
+                `**More Eyes · ${inlineEscape(group.severity.toUpperCase())} · ${inlineEscape(group.category)}** · ${group.models.length}/${totalModels} models agree`,
+                exports.LINE_COMMENT_MARKER,
                 "",
                 `**${inlineEscape(group.title)}**`,
                 "",
@@ -33130,7 +33148,8 @@ function buildFileContext(paths, readFile, totalMax, perFileMax = Math.max(1, Ma
             .map((line, i) => `${String(i + 1).padStart(5)}  ${line}`)
             .join("\n");
         parts.push(`=== ${repoPath} (current version, line-numbered) ===\n${numbered}`);
-        used += body.length;
+        // Count what is actually sent, line-number prefixes included.
+        used += numbered.length;
     }
     return parts.join("\n\n");
 }
@@ -33275,7 +33294,14 @@ function parseDiffFiles(rawDiff) {
  */
 function globToRegExp(glob) {
     let pattern = "";
-    for (let i = 0; i < glob.length; i++) {
+    let i = 0;
+    // A leading `**/` also matches at the root: `**/package.json` must catch
+    // the top-level package.json, not only nested ones.
+    if (glob.startsWith("**/")) {
+        pattern = "(?:.*/)?";
+        i = 3;
+    }
+    for (; i < glob.length; i++) {
         const c = glob[i];
         if (c === "*") {
             if (glob[i + 1] === "*") {
@@ -33586,11 +33612,14 @@ async function run() {
         title = core.getInput("review_title") || `PR #${pull_number}`;
         description = core.getInput("review_description") || pullRequest.title || "Pull request review";
     }
-    const files = (0, diff_1.filterFiles)((0, diff_1.parseDiffFiles)(rawDiff), include, exclude);
+    const allFiles = (0, diff_1.parseDiffFiles)(rawDiff);
+    const files = (0, diff_1.filterFiles)(allFiles, include, exclude);
     // Risk tiers: a change touching a high-risk path gets the bigger roster and
     // the red-team pass; everything else gets the cheaper default. Spend follows
     // risk instead of every typo fix paying for six models.
-    const risky = (0, diff_1.highRiskFiles)(files, parseList(core.getInput("high_risk_paths")));
+    // Judged on every changed file, before exclude: a lockfile or build-output
+    // change is exactly the kind that should raise the tier.
+    const risky = (0, diff_1.highRiskFiles)(allFiles, parseList(core.getInput("high_risk_paths")));
     if (risky.length > 0) {
         const highModels = parseList(core.getInput("high_risk_models"));
         const highRedteam = core.getInput("high_risk_redteam_model").trim();
@@ -33599,7 +33628,7 @@ async function run() {
         if (highRedteam)
             redteamModel = highRedteam;
         core.info(`High-risk change (${risky.slice(0, 5).join(", ")}${risky.length > 5 ? ", ..." : ""}): full review.`);
-        core.summary.addRaw(`> **High-risk change:** touches ${risky.length} high-risk file(s), so the full roster reviewed it.\n\n`);
+        core.summary.addRaw(`> **High-risk change:** touches ${risky.length} high-risk file(s), so the ${highModels.length > 0 ? "high-risk roster" : "usual roster"}${redteamModel ? " with the red-team pass" : ""} reviewed it.\n\n`);
     }
     core.setOutput("risk", risky.length > 0 ? "high" : "normal");
     if (redteamModel)
@@ -33619,7 +33648,29 @@ async function run() {
     // reviews someone else's code, so the checkout is the wrong source for it.
     const workspace = process.env.GITHUB_WORKSPACE;
     const reader = contextMode === "files" && source.kind === "pr" && workspace ? checkoutReader(workspace) : null;
-    const rules = reader ? (0, context_1.buildRules)(reader, Number.isFinite(rulesMax) ? rulesMax : 6000) : "";
+    // Rules come from the BASE branch, not the PR: a PR must not be able to
+    // rewrite REVIEW.md or CLAUDE.md to tell its own reviewers what to ignore.
+    let rules = "";
+    if (reader && token && pullRequest?.base?.sha) {
+        const octokit = github.getOctokit(token);
+        const baseFiles = {};
+        for (const repoPath of context_1.RULE_FILES) {
+            try {
+                const response = await octokit.rest.repos.getContent({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    path: repoPath,
+                    ref: pullRequest.base.sha,
+                    mediaType: { format: "raw" },
+                });
+                baseFiles[repoPath] = response.data;
+            }
+            catch {
+                baseFiles[repoPath] = null;
+            }
+        }
+        rules = (0, context_1.buildRules)((repoPath) => baseFiles[repoPath] ?? null, Number.isFinite(rulesMax) ? rulesMax : 6000);
+    }
     if (reader)
         core.info(`Context: changed files${rules ? " + repo rules" : ""}`);
     // Successful model reviews per batch, for evaluateCoverage.
@@ -33733,7 +33784,9 @@ async function run() {
                 const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
                 const body = (0, comments_1.buildStickyBody)(header + summaryMarkdown, runUrl);
                 const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-                const mine = existing.find((comment) => comment.body?.startsWith(comments_1.STICKY_MARKER));
+                // Author check too: anyone can write the marker into a comment of
+                // their own, and the action must never edit or trust that one.
+                const mine = existing.find((comment) => comment.body?.startsWith(comments_1.STICKY_MARKER) && comment.user?.login === "github-actions[bot]");
                 if (mine)
                     await octokit.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
                 else
@@ -33744,21 +33797,43 @@ async function run() {
             }
         }
         if (commentMode === "inline" || commentMode === "both") {
-            const lineComments = (0, comments_1.buildLineComments)(allGroups, files, modelIds.length, minAgreement);
-            if (lineComments.length > 0) {
-                try {
-                    await octokit.rest.pulls.createReview({
+            try {
+                const existing = await octokit.paginate(octokit.rest.pulls.listReviewComments, {
+                    owner,
+                    repo,
+                    pull_number: issue_number,
+                    per_page: 100,
+                });
+                const lineComments = (0, comments_1.dedupeLineComments)((0, comments_1.buildLineComments)(allGroups, files, modelIds.length, minAgreement), existing
+                    .filter((comment) => comment.user?.login === "github-actions[bot]")
+                    .map((comment) => ({ path: comment.path, line: comment.line, body: comment.body })));
+                if (lineComments.length > 0) {
+                    const review = {
                         owner,
                         repo,
                         pull_number: issue_number,
                         commit_id: pullRequest.head.sha,
                         event: "COMMENT",
-                        comments: lineComments,
-                    });
+                    };
+                    try {
+                        await octokit.rest.pulls.createReview({ ...review, comments: lineComments });
+                    }
+                    catch {
+                        // One bad anchor makes GitHub reject the whole review. Fall back to
+                        // one review per comment so the valid ones still land.
+                        for (const comment of lineComments) {
+                            try {
+                                await octokit.rest.pulls.createReview({ ...review, comments: [comment] });
+                            }
+                            catch (err) {
+                                core.warning(`Skipped a line comment on ${comment.path}:${comment.line}: ${err instanceof Error ? err.message : String(err)}`);
+                            }
+                        }
+                    }
                 }
-                catch (err) {
-                    core.warning(`Could not post line comments: ${err instanceof Error ? err.message : String(err)}`);
-                }
+            }
+            catch (err) {
+                core.warning(`Could not post line comments: ${err instanceof Error ? err.message : String(err)}`);
             }
         }
     }

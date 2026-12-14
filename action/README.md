@@ -69,11 +69,13 @@ through `env:` as shown above.
 
 ### Context, risk tiers and comments
 
-- **Context** (`context: files`, the default): with `actions/checkout` before
-  the step, each batch also carries the full current text of the files it
+- **Context** (`context: files`, the default): with `actions/checkout` of the
+  PR head (`ref: ${{ github.event.pull_request.head.sha }}`, so line numbers
+  match the diff) before the step, each batch also carries the full current text of the files it
   changes (line-numbered, `context_max_chars` per batch) and the repo's review
   rules (`REVIEW.md`, `.github/REVIEW.md`, `CLAUDE.md`, `AGENTS.md`, up to
-  `rules_max_chars`). Symlinks and paths outside the checkout are never read.
+  `rules_max_chars`). Rules are read from the **base** branch, so a PR cannot
+  rewrite them to steer its own review. Symlinks and paths outside the checkout are never read.
   Expect roughly 2-3x the input tokens. Set `context: none` for diff only.
 - **Risk tiers**: set `high_risk_paths` (globs) and `high_risk_models` /
   `high_risk_redteam_model`. A change touching those paths gets the bigger

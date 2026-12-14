@@ -275,3 +275,9 @@ describe("highRiskFiles", () => {
     expect(highRiskFiles([files[1]], ["**/auth/**", ".github/**"])).toEqual([]);
   });
 });
+
+describe("leading **/ also matches at the root", () => {
+  it("catches the top-level package.json", () => {
+    expect(highRiskFiles([{ path: "package.json", hunkText: "" }], ["**/package.json"])).toEqual(["package.json"]);
+  });
+});

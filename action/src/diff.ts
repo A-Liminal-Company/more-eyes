@@ -116,7 +116,14 @@ export function parseDiffFiles(rawDiff: string): DiffFile[] {
  */
 function globToRegExp(glob: string): RegExp {
   let pattern = "";
-  for (let i = 0; i < glob.length; i++) {
+  let i = 0;
+  // A leading `**/` also matches at the root: `**/package.json` must catch
+  // the top-level package.json, not only nested ones.
+  if (glob.startsWith("**/")) {
+    pattern = "(?:.*/)?";
+    i = 3;
+  }
+  for (; i < glob.length; i++) {
     const c = glob[i];
     if (c === "*") {
       if (glob[i + 1] === "*") {

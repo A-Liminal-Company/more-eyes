@@ -65,7 +65,8 @@ export function buildFileContext(
       .map((line, i) => `${String(i + 1).padStart(5)}  ${line}`)
       .join("\n");
     parts.push(`=== ${repoPath} (current version, line-numbered) ===\n${numbered}`);
-    used += body.length;
+    // Count what is actually sent, line-number prefixes included.
+    used += numbered.length;
   }
   return parts.join("\n\n");
 }

@@ -82,3 +82,13 @@ describe("the bug bank itself", () => {
     expect(cases.filter((c) => !c.bug).length).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe("hitsBug strictness", () => {
+  it("needs a path boundary for suffix matches", () => {
+    expect(hitsBug(finding({ file: "b.ts", line: 12 }), bug)).toBe(false);
+    expect(hitsBug(finding({ file: "db.ts", line: 12 }), { ...bug, file: "src/db.ts" })).toBe(true);
+  });
+  it("does not credit a file-less finding on a multi-file diff", () => {
+    expect(hitsBug(finding({ title: "SQL injection" }), bug, true)).toBe(false);
+  });
+});

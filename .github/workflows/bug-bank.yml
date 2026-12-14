@@ -42,9 +42,11 @@ jobs:
           fi
 
       - name: Publish summary
+        if: always()
         run: cat bug-bank.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: bug-bank
           path: bug-bank.json
@@ -53,6 +55,7 @@ jobs:
       # Scoreboard text includes case titles only (repo-controlled), but it
       # still travels as a file, never inside a shell command line.
       - name: Post to the bug-bank issue
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

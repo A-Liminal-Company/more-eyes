@@ -104,6 +104,14 @@ async function main() {
   const jsonPath = arg("--json");
   if (jsonPath) writeFileSync(jsonPath, JSON.stringify({ generatedAt, scores, raw }, null, 2) + "\n");
   console.log(renderScoreboard(cases, scores, perModel, MIN_AGREEMENT, generatedAt));
+
+  // A score from a model that mostly failed is not a score. Exit non-zero so
+  // the weekly run shows red instead of posting a hollow scoreboard.
+  const broken = scores.filter((s) => s.failed > cases.length / 2);
+  if (broken.length > 0) {
+    console.error(`[bench] more than half the runs failed for: ${broken.map((s) => s.modelId).join(", ")}`);
+    process.exitCode = 1;
+  }
 }
 
 if (require.main === module) {

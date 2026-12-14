@@ -13,8 +13,8 @@ import {
   type RedTeamResult,
 } from "../../src/lib/redteam";
 import { reviewWithModels } from "../../src/lib/review";
-import { buildLineComments, buildStickyBody, STICKY_MARKER } from "./comments";
-import { batchPaths, buildFileContext, buildRules, type ReadFile } from "./context";
+import { buildLineComments, buildStickyBody, dedupeLineComments, STICKY_MARKER } from "./comments";
+import { batchPaths, buildFileContext, buildRules, RULE_FILES, type ReadFile } from "./context";
 import { chunkFiles, filterFiles, highRiskFiles, parseDiffFiles } from "./diff";
 import {
   buildReport,
@@ -186,19 +186,26 @@ export async function run(): Promise<void> {
     description = core.getInput("review_description") || pullRequest!.title || "Pull request review";
   }
 
-  const files = filterFiles(parseDiffFiles(rawDiff), include, exclude);
+  const allFiles = parseDiffFiles(rawDiff);
+  const files = filterFiles(allFiles, include, exclude);
 
   // Risk tiers: a change touching a high-risk path gets the bigger roster and
   // the red-team pass; everything else gets the cheaper default. Spend follows
   // risk instead of every typo fix paying for six models.
-  const risky = highRiskFiles(files, parseList(core.getInput("high_risk_paths")));
+  // Judged on every changed file, before exclude: a lockfile or build-output
+  // change is exactly the kind that should raise the tier.
+  const risky = highRiskFiles(allFiles, parseList(core.getInput("high_risk_paths")));
   if (risky.length > 0) {
     const highModels = parseList(core.getInput("high_risk_models"));
     const highRedteam = core.getInput("high_risk_redteam_model").trim();
     if (highModels.length > 0) modelIds = highModels;
     if (highRedteam) redteamModel = highRedteam;
     core.info(`High-risk change (${risky.slice(0, 5).join(", ")}${risky.length > 5 ? ", ..." : ""}): full review.`);
-    core.summary.addRaw(`> **High-risk change:** touches ${risky.length} high-risk file(s), so the full roster reviewed it.\n\n`);
+    core.summary.addRaw(
+      `> **High-risk change:** touches ${risky.length} high-risk file(s), so the ${
+        highModels.length > 0 ? "high-risk roster" : "usual roster"
+      }${redteamModel ? " with the red-team pass" : ""} reviewed it.\n\n`
+    );
   }
   core.setOutput("risk", risky.length > 0 ? "high" : "normal");
   if (redteamModel) process.env.REDTEAM_MODEL = redteamModel;
@@ -226,7 +233,28 @@ export async function run(): Promise<void> {
   // reviews someone else's code, so the checkout is the wrong source for it.
   const workspace = process.env.GITHUB_WORKSPACE;
   const reader = contextMode === "files" && source.kind === "pr" && workspace ? checkoutReader(workspace) : null;
-  const rules = reader ? buildRules(reader, Number.isFinite(rulesMax) ? rulesMax : 6000) : "";
+  // Rules come from the BASE branch, not the PR: a PR must not be able to
+  // rewrite REVIEW.md or CLAUDE.md to tell its own reviewers what to ignore.
+  let rules = "";
+  if (reader && token && pullRequest?.base?.sha) {
+    const octokit = github.getOctokit(token);
+    const baseFiles: Record<string, string | null> = {};
+    for (const repoPath of RULE_FILES) {
+      try {
+        const response = await octokit.rest.repos.getContent({
+          owner: context.repo.owner,
+          repo: context.repo.repo,
+          path: repoPath,
+          ref: pullRequest.base.sha as string,
+          mediaType: { format: "raw" },
+        });
+        baseFiles[repoPath] = response.data as unknown as string;
+      } catch {
+        baseFiles[repoPath] = null;
+      }
+    }
+    rules = buildRules((repoPath) => baseFiles[repoPath] ?? null, Number.isFinite(rulesMax) ? rulesMax : 6000);
+  }
   if (reader) core.info(`Context: changed files${rules ? " + repo rules" : ""}`);
 
   // Successful model reviews per batch, for evaluateCoverage.
@@ -361,7 +389,11 @@ export async function run(): Promise<void> {
         const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
         const body = buildStickyBody(header + summaryMarkdown, runUrl);
         const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-        const mine = existing.find((comment) => comment.body?.startsWith(STICKY_MARKER));
+        // Author check too: anyone can write the marker into a comment of
+        // their own, and the action must never edit or trust that one.
+        const mine = existing.find(
+          (comment) => comment.body?.startsWith(STICKY_MARKER) && comment.user?.login === "github-actions[bot]"
+        );
         if (mine) await octokit.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
         else await octokit.rest.issues.createComment({ owner, repo, issue_number, body });
       } catch (err) {
@@ -369,20 +401,45 @@ export async function run(): Promise<void> {
       }
     }
     if (commentMode === "inline" || commentMode === "both") {
-      const lineComments = buildLineComments(allGroups, files, modelIds.length, minAgreement);
-      if (lineComments.length > 0) {
-        try {
-          await octokit.rest.pulls.createReview({
+      try {
+        const existing = await octokit.paginate(octokit.rest.pulls.listReviewComments, {
+          owner,
+          repo,
+          pull_number: issue_number,
+          per_page: 100,
+        });
+        const lineComments = dedupeLineComments(
+          buildLineComments(allGroups, files, modelIds.length, minAgreement),
+          existing
+            .filter((comment) => comment.user?.login === "github-actions[bot]")
+            .map((comment) => ({ path: comment.path, line: comment.line, body: comment.body }))
+        );
+        if (lineComments.length > 0) {
+          const review = {
             owner,
             repo,
             pull_number: issue_number,
-            commit_id: pullRequest!.head.sha,
-            event: "COMMENT",
-            comments: lineComments,
-          });
-        } catch (err) {
-          core.warning(`Could not post line comments: ${err instanceof Error ? err.message : String(err)}`);
+            commit_id: pullRequest!.head.sha as string,
+            event: "COMMENT" as const,
+          };
+          try {
+            await octokit.rest.pulls.createReview({ ...review, comments: lineComments });
+          } catch {
+            // One bad anchor makes GitHub reject the whole review. Fall back to
+            // one review per comment so the valid ones still land.
+            for (const comment of lineComments) {
+              try {
+                await octokit.rest.pulls.createReview({ ...review, comments: [comment] });
+              } catch (err) {
+                core.warning(
+                  `Skipped a line comment on ${comment.path}:${comment.line}: ${err instanceof Error ? err.message : String(err)}`
+                );
+              }
+            }
+          }
         }
+      } catch (err) {
+        core.warning(`Could not post line comments: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }

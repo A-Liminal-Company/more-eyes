@@ -14,7 +14,12 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
+      # The PR head, not GitHub's default merge commit: the action reads the
+      # changed files from here for context, and their line numbers must match
+      # the PR diff the models are reviewing.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
 
       # No `if: github.event.pull_request.head.repo.full_name == github.repository`
       # guard here on purpose — the action itself detects a missing

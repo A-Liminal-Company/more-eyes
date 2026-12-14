@@ -13,6 +13,23 @@ import type { FindingGroup } from "../../src/lib/consensus";
 import type { DiffFile } from "./diff";
 
 export const STICKY_MARKER = "<!-- more-eyes:summary -->";
+/** Marks line comments so a later push can skip ones already posted. */
+export const LINE_COMMENT_MARKER = "<!-- more-eyes:line -->";
+
+/**
+ * Drops line comments already on the PR at the same path and line with the
+ * same body, so each push adds only what is new instead of repeating itself.
+ */
+export function dedupeLineComments(
+  comments: LineComment[],
+  existing: { path: string; line?: number | null; body: string }[]
+): LineComment[] {
+  const key = (path: string, line: number | null | undefined, body: string) => `${path}\u0000${line ?? ""}\u0000${body}`;
+  const seen = new Set(
+    existing.filter((comment) => comment.body.includes(LINE_COMMENT_MARKER)).map((c) => key(c.path, c.line, c.body))
+  );
+  return comments.filter((comment) => !seen.has(key(comment.path, comment.line, comment.body)));
+}
 /** GitHub's comment limit is 65,536 characters; leave room for the footer. */
 export const MAX_COMMENT_CHARS = 60000;
 /** Line comments per run. More than this is noise nobody reads. */
@@ -32,7 +49,12 @@ export function inlineEscape(text: string): string {
     // Only the characters that can start structure inline: emphasis, code,
     // links and images, tables, strikethrough, and the escape itself.
     .replace(/([\\`*_[\]|~])/g, "\\$1")
-    .replace(/@/g, "@​")
+    .replace(/@/g, "@\u200b")
+    // No autolinks, issue cross-references or emoji shortcodes either.
+    .replace(/:\/\//g, ":\u200b//")
+    .replace(/\bwww\./gi, "www\u200b.")
+    .replace(/#(\d)/g, "#\u200b$1")
+    .replace(/:([a-z0-9_+-]+):/gi, ":\u200b$1:")
     .trim();
 }
 
@@ -98,7 +120,8 @@ export function buildLineComments(
       line: anchor.line as number,
       side: "RIGHT",
       body: [
-        `**More Eyes · ${group.severity.toUpperCase()} · ${group.category}** · ${group.models.length}/${totalModels} models agree`,
+        `**More Eyes · ${inlineEscape(group.severity.toUpperCase())} · ${inlineEscape(group.category)}** · ${group.models.length}/${totalModels} models agree`,
+        LINE_COMMENT_MARKER,
         "",
         `**${inlineEscape(group.title)}**`,
         "",

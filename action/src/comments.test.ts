@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FindingGroup } from "../../src/lib/consensus";
-import { buildLineComments, buildStickyBody, commentableLines, inlineEscape, STICKY_MARKER } from "./comments";
+import { buildLineComments, buildStickyBody, commentableLines, dedupeLineComments, inlineEscape, STICKY_MARKER } from "./comments";
 import { renderSummary } from "./report";
 
 const hunk = "@@ -1,3 +1,4 @@\n a\n-b\n+c\n+d\n e";
@@ -65,5 +65,19 @@ describe("renderSummary escaping (S-11)", () => {
     const out = renderSummary([g], 1);
     expect(out).not.toContain("</details>");
     expect(out.split("\n").filter((l) => l.startsWith("## ")).length).toBe(1);
+  });
+});
+
+describe("review fixes", () => {
+  it("breaks autolinks, issue references and emoji", () => {
+    const out = inlineEscape("see https://evil.example www.x.com #12 :rocket:");
+    expect(out).not.toContain("https://");
+    expect(out).not.toMatch(/#\d/);
+    expect(out).not.toContain(":rocket:");
+  });
+  it("does not repeat a line comment already on the PR", () => {
+    const [comment] = buildLineComments([group(["m1", "m2"], 3)], files, 3, 2);
+    expect(dedupeLineComments([comment], [{ path: comment.path, line: comment.line, body: comment.body }])).toEqual([]);
+    expect(dedupeLineComments([comment], [])).toEqual([comment]);
   });
 });

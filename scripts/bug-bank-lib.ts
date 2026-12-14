@@ -43,8 +43,13 @@ export const LINE_SLACK = 3;
  * models often get the line slightly wrong but the diagnosis right, or the
  * other way round.
  */
-export function hitsBug(finding: Finding, bug: PlantedBug): boolean {
-  const fileOk = !finding.file || finding.file === bug.file || bug.file.endsWith(finding.file);
+export function hitsBug(finding: Finding, bug: PlantedBug, multiFile = false): boolean {
+  // A finding with no file only counts on a single-file diff, where there is
+  // nothing else it could be about. A suffix match needs a path boundary, so
+  // "ta.ts" never matches "data.ts".
+  const fileOk = finding.file
+    ? finding.file === bug.file || bug.file.endsWith(`/${finding.file}`)
+    : !multiFile;
   const line = finding.line ?? null;
   const lineOk =
     line !== null && line >= bug.lines[0] - LINE_SLACK && line <= bug.lines[1] + LINE_SLACK;
@@ -68,7 +73,8 @@ export type CaseOutcome =
 export function scoreCase(bench: BenchCase, findings: Finding[]): CaseOutcome {
   if (bench.bug) {
     const bug = bench.bug;
-    return findings.some((finding) => hitsBug(finding, bug)) ? { kind: "caught" } : { kind: "missed" };
+    const multiFile = (bench.diff.match(/^diff --git /gm) ?? []).length > 1;
+    return findings.some((finding) => hitsBug(finding, bug, multiFile)) ? { kind: "caught" } : { kind: "missed" };
   }
   const alarms = findings.filter(isAlarm).length;
   return alarms > 0 ? { kind: "false-alarm", count: alarms } : { kind: "clean-pass" };
