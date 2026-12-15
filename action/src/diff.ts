@@ -116,7 +116,14 @@ export function parseDiffFiles(rawDiff: string): DiffFile[] {
  */
 function globToRegExp(glob: string): RegExp {
   let pattern = "";
-  for (let i = 0; i < glob.length; i++) {
+  let i = 0;
+  // A leading `**/` also matches at the root: `**/package.json` must catch
+  // the top-level package.json, not only nested ones.
+  if (glob.startsWith("**/")) {
+    pattern = "(?:.*/)?";
+    i = 3;
+  }
+  for (; i < glob.length; i++) {
     const c = glob[i];
     if (c === "*") {
       if (glob[i + 1] === "*") {
@@ -141,7 +148,7 @@ function globToRegExp(glob: string): RegExp {
  * style — `*.lock` should catch `yarn.lock` wherever it lives). A pattern
  * with a slash is anchored to the full repo-relative path.
  */
-function matchesGlob(path: string, glob: string): boolean {
+export function matchesGlob(path: string, glob: string): boolean {
   if (glob.includes("/")) {
     return globToRegExp(glob).test(path);
   }
@@ -214,4 +221,14 @@ export function chunkFiles(files: DiffFile[], maxChars: number): string[][] {
   flush();
 
   return batches;
+}
+
+/**
+ * Which changed files fall under the high-risk globs (auth, money, workflows,
+ * dependency files...). Empty globs mean the feature is off. Uses the same
+ * glob rules as include/exclude.
+ */
+export function highRiskFiles(files: DiffFile[], globs: string[]): string[] {
+  if (globs.length === 0) return [];
+  return files.filter((file) => globs.some((glob) => matchesGlob(file.path, glob))).map((file) => file.path);
 }

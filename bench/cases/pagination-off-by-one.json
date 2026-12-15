@@ -1,0 +1,22 @@
+{
+  "id": "pagination-off-by-one",
+  "title": "Add paginated user listing",
+  "description": "Adds listUsers for the admin table, returning one page of users plus the total count.",
+  "diff": "diff --git a/src/services/users.ts b/src/services/users.ts\n--- a/src/services/users.ts\n+++ b/src/services/users.ts\n@@ -1,10 +1,21 @@\n import { db } from \"../db\";\n import type { User } from \"../types\";\n \n export interface Page<T> {\n   items: T[];\n   page: number;\n   pageSize: number;\n   total: number;\n }\n \n+/**\n+ * @param page 1-based page number\n+ */\n+export async function listUsers(page: number, pageSize = 25): Promise<Page<User>> {\n+  const offset = page * pageSize;\n+  const [items, total] = await Promise.all([\n+    db.user.findMany({ skip: offset, take: pageSize, orderBy: { id: \"asc\" } }),\n+    db.user.count(),\n+  ]);\n+  return { items, page, pageSize, total };\n+}\n",
+  "bug": {
+    "file": "src/services/users.ts",
+    "lines": [
+      15,
+      15
+    ],
+    "keywords": [
+      "off-by-one",
+      "off by one",
+      "offset",
+      "skips the first page",
+      "page - 1",
+      "1-based"
+    ],
+    "category": "bug"
+  }
+}

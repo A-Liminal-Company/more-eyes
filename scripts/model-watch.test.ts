@@ -8,6 +8,8 @@ import {
   preFilter,
   renderMarkdown,
   toCandidate,
+  outageLine,
+  outageReason,
   verdictLine,
   type HealthRow,
   type Report,
@@ -178,5 +180,27 @@ describe("cell", () => {
     expect(cell("a\\|b")).toBe("a\\\\\\|b");
     expect(cell("ends\\")).toBe("ends\\\\");
     expect(cell("two\n  lines")).toBe("two lines");
+  });
+});
+
+describe("outage", () => {
+  const dead: RunResult = { ok: false, error: "OpenRouter request failed: 401 User not found.", ms: 100 };
+
+  it("flags the dead-key week: every model failed every fixture", () => {
+    const r = report({ health: [row("a", dead, dead), row("b", dead, dead)] });
+    expect(outageReason(r)).toContain("401 User not found");
+    expect(outageLine(r)).toMatch(/^MODEL_WATCH_OUTAGE: every model failed/);
+  });
+
+  it("flags a run with no key at all", () => {
+    expect(outageLine(report({ healthSkipped: true, health: [] }))).toMatch(/no OpenRouter key/);
+  });
+
+  it("stays quiet when even one review came back", () => {
+    expect(outageLine(report({ health: [row("a", dead, dead), row("b", okRun, dead)] }))).toBeNull();
+  });
+
+  it("stays quiet on a healthy week", () => {
+    expect(outageLine(report())).toBeNull();
   });
 });

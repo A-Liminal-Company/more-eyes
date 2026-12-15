@@ -1,0 +1,22 @@
+{
+  "id": "sql-injection-product-search",
+  "title": "Add product search helper",
+  "description": "Adds a search function so the storefront can look products up by name.",
+  "diff": "diff --git a/src/api/products.ts b/src/api/products.ts\n--- a/src/api/products.ts\n+++ b/src/api/products.ts\n@@ -1,16 +1,18 @@\n import { db } from \"../db\";\n \n export interface Product {\n   id: number;\n   name: string;\n   priceCents: number;\n }\n \n-export async function listProducts(): Promise<Product[]> {\n-  return db.query(\"SELECT id, name, price_cents FROM products ORDER BY name\");\n+export async function searchProducts(term: string, limit = 20): Promise<Product[]> {\n+  const sql =\n+    \"SELECT id, name, price_cents FROM products WHERE name ILIKE '%\" + term + \"%' ORDER BY name LIMIT $1\";\n+  return db.query(sql, [limit]);\n }\n \n export async function getProduct(id: number): Promise<Product | null> {\n   const rows = await db.query(\"SELECT id, name, price_cents FROM products WHERE id = $1\", [id]);\n   return rows[0] ?? null;\n }\n",
+  "bug": {
+    "file": "src/api/products.ts",
+    "lines": [
+      11,
+      11
+    ],
+    "keywords": [
+      "sql injection",
+      "injection",
+      "concatenat",
+      "parameteri",
+      "sanitiz",
+      "user input"
+    ],
+    "category": "security"
+  }
+}

@@ -27,6 +27,13 @@ jobs:
       # Failures are data, so the script exits 0 unless it crashed or OpenRouter
       # was unreachable. Markdown goes to a file; stderr (per-model logs) stays
       # in the job log.
+      # Which key is this, really? Prints the key's label and limit (never
+      # the key) so a dead or mixed-up secret is obvious from the log.
+      - name: Key check
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: bash scripts/key-check.sh
+
       - name: Run model watch
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -61,3 +68,31 @@ jobs:
           else
             gh issue create --title "Model watch: $(date -u +%F)" --label model-watch --body-file model-watch.md
           fi
+
+      # A whole-system outage (no key, or not one model answered) is different
+      # from one flaky model: the issue alone let a dead key run for seven
+      # weeks. This turns the run red, which GitHub emails about, and sends a
+      # direct alert when the Resend secrets are set.
+      - name: Alert on outage
+        if: always()
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+        run: |
+          outage=$(grep '^MODEL_WATCH_OUTAGE:' model-watch.md 2>/dev/null | tail -1 || true)
+          if [ -z "$outage" ]; then
+            echo "No outage."
+            exit 0
+          fi
+          {
+            echo "The More Eyes weekly check found that no AI reviewer is working."
+            echo
+            echo "$outage"
+            echo
+            echo "Until this is fixed, pull request reviews will show red (not reviewed)."
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > alert.txt
+          bash scripts/send-alert.sh "More Eyes: no AI reviewer is working" alert.txt
+          echo "::error::Outage: no model returned a review. See the job summary."
+          exit 1

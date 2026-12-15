@@ -1,0 +1,22 @@
+{
+  "id": "go-integer-division-percent",
+  "title": "Add progress percentage helper",
+  "description": "Adds completionPercent for the batch job status endpoint.",
+  "diff": "diff --git a/internal/jobs/progress.go b/internal/jobs/progress.go\n--- a/internal/jobs/progress.go\n+++ b/internal/jobs/progress.go\n@@ -1,8 +1,18 @@\n package jobs\n \n // Progress describes how far a batch job has got.\n type Progress struct {\n \tDone  int\n \tTotal int\n }\n \n+func completionPercent(done, total int) float64 {\n+\tif total == 0 {\n+\t\treturn 0\n+\t}\n+\treturn float64(done / total * 100)\n+}\n+\n+func (p Progress) Percent() float64 {\n+\treturn completionPercent(p.Done, p.Total)\n+}\n",
+  "bug": {
+    "file": "internal/jobs/progress.go",
+    "lines": [
+      13,
+      13
+    ],
+    "keywords": [
+      "integer division",
+      "truncat",
+      "rounding",
+      "float64(",
+      "always 0",
+      "zero"
+    ],
+    "category": "bug"
+  }
+}

@@ -2,38 +2,114 @@ name: Consensus Review
 
 on:
   pull_request:
+    # Every run is paid model time. Drafts are skipped below, so the review
+    # runs once a PR is marked ready, then on each new push.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
+  # One summary comment updated in place, plus line comments on agreed
+  # findings. Fork PRs get a read-only token whatever this says, and the
+  # action only warns when it cannot comment.
+  pull-requests: write
+
+# Two quick pushes to one PR: stop the older review, only the newest counts.
+concurrency:
+  group: consensus-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   review:
+    # Drafts wait until they are marked ready (that event runs the review).
+    # Dependabot PRs get no repo secrets, so they could only ever fail
+    # "not reviewed"; they are version bumps that CI and CodeQL still test.
+    # A skipped job still satisfies a required check.
+    # Only Dependabot's own pushes skip: if a person pushes to its branch,
+    # github.actor is that person and the review runs.
+    if: github.event.pull_request.draft == false && !(github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
+      # The PR head, not GitHub's default merge commit: the action reads the
+      # changed files from here for context, and their line numbers must match
+      # the PR diff the models are reviewing.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
 
       # No `if: github.event.pull_request.head.repo.full_name == github.repository`
       # guard here on purpose — the action itself detects a missing
       # OPENROUTER_API_KEY (absent on fork PRs, where secrets aren't
       # forwarded) and skips successfully. That graceful-skip behavior is
       # the point of the fork-PR design, and this workflow dogfoods it.
+      # Helper scripts that touch secrets run from the BASE branch, never from
+      # the PR: a PR could otherwise rewrite them to print the keys. (The
+      # action itself runs from the PR on purpose: this workflow exists to
+      # dogfood the PR's own version of it, which only maintainers push.)
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # Which key is this, really? Prints the key's label and limit (never
+      # the key) so a dead or mixed-up secret is obvious from the log.
+      - name: Key check
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          if [ -f trusted/scripts/key-check.sh ]; then bash trusted/scripts/key-check.sh; else echo "Key check not on the base branch yet."; fi
+
       - uses: ./action
+        id: review
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
-          # The whole roster, not the action's three-model default. This
-          # workflow is the only place the full set runs against real traffic,
-          # so it is also where a model that cannot honour the forced
-          # tool_choice contract, or that provider.only leaves unroutable,
-          # shows up as a recorded failure instead of a surprise in the app.
-          models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5,mistral-large-3,nova-2-lite
+          # Risk tiers. Ordinary changes get three models; anything touching
+          # auth, the provider layer, the API, workflows, the action itself or
+          # dependencies gets the whole roster plus the red-team pass. This is
+          # still where the full set meets real traffic, now only where the
+          # extra spend buys something.
+          models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash
+          high_risk_paths: .github/**,action/**,scripts/send-alert.sh,src/proxy.ts,src/lib/access-token.ts,src/lib/client-key.ts,src/lib/rate-limit.ts,src/lib/provider-policy.ts,src/lib/providers/**,src/app/api/**,prisma/**,**/package.json
+          # Nova 2 Lite left out (bug bank 2026-12-14: ran out of output tokens
+          # on 2 of 30 cases and raised the most false alarms on clean changes,
+          # 4 of 7, while catching nothing the others missed). It stays in the
+          # registry, so the weekly model watch keeps checking it.
+          high_risk_models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5,mistral-large-3
+          high_risk_redteam_model: anthropic/claude-sonnet-5
           # A 500-line changelog reviewed by seven models is spend with no
           # finding at the end of it. README and CONTRIBUTING stay in — they
           # carry claims about the code that a reviewer can catch contradicting.
-          exclude: package-lock.json,*.lock,dist/**,**/dist/**,*.min.*,vendor/**,**/vendor/**,vendored/**,**/vendored/**,node_modules/**,**/node_modules/**,CODE_REVIEW.md
-          # Dogfoods the red-team pass, which otherwise only ever runs in the
-          # web app. Costs one call per finding that survives the focused
-          # view, bounded by redteam_max_findings (default 10), so a PR that
-          # turns up nothing worth exploiting costs nothing extra.
-          redteam_model: anthropic/claude-sonnet-5
+          exclude: bench/cases/**,package-lock.json,*.lock,dist/**,**/dist/**,*.min.*,vendor/**,**/vendor/**,vendored/**,**/vendored/**,node_modules/**,**/node_modules/**,CODE_REVIEW.md
+          # At least two models must return a review for every batch, or the
+          # check fails as "not reviewed" instead of passing on silence.
+          min_models: "2"
+          # Context is capped low here to keep spend flat: the 3-model tier
+          # already saves more than this costs on ordinary PRs.
+          context_max_chars: "15000"
+          rules_max_chars: "3000"
+
+      # Only for "not reviewed", not for findings: that is the failure that
+      # used to pass green. Needs the action's own copy of the alert script,
+      # which this checkout already has.
+      - name: Alert when the review did not happen
+        if: failure() && steps.review.outputs.reviewed != 'true'
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          {
+            echo "More Eyes could not review a pull request: too few AI models answered, or the key is missing."
+            echo
+            echo "PR: ${PR_URL}"
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > alert.txt
+          if [ -f trusted/scripts/send-alert.sh ]; then
+            bash trusted/scripts/send-alert.sh "More Eyes: a pull request was not reviewed" alert.txt
+          else
+            echo "Alert script not on the base branch yet."
+          fi

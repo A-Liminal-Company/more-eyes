@@ -1,0 +1,22 @@
+{
+  "id": "race-check-then-act-stock",
+  "title": "Reserve inventory when a cart is checked out",
+  "description": "Adds reserveStock, returning false when there is not enough stock.",
+  "diff": "diff --git a/src/services/inventory.ts b/src/services/inventory.ts\n--- a/src/services/inventory.ts\n+++ b/src/services/inventory.ts\n@@ -1,7 +1,15 @@\n import { db } from \"../db\";\n \n export async function getStock(sku: string): Promise<number> {\n   const row = await db.queryOne(\"SELECT stock FROM inventory WHERE sku = $1\", [sku]);\n   return row?.stock ?? 0;\n }\n \n+export async function reserveStock(sku: string, qty: number): Promise<boolean> {\n+  const row = await db.queryOne(\"SELECT stock FROM inventory WHERE sku = $1\", [sku]);\n+  if (!row || row.stock < qty) {\n+    return false;\n+  }\n+  await db.query(\"UPDATE inventory SET stock = $1 WHERE sku = $2\", [row.stock - qty, sku]);\n+  return true;\n+}\n",
+  "bug": {
+    "file": "src/services/inventory.ts",
+    "lines": [
+      9,
+      13
+    ],
+    "keywords": [
+      "race condition",
+      "race",
+      "atomic",
+      "transaction",
+      "check-then-act",
+      "concurrent"
+    ],
+    "category": "reliability"
+  }
+}

@@ -29,6 +29,7 @@ import {
   preFilter,
   renderMarkdown,
   toCandidate,
+  outageLine,
   verdictLine,
   type Candidate,
   type FixtureName,
@@ -142,6 +143,8 @@ async function main() {
   if (jsonPath) writeFileSync(jsonPath, JSON.stringify(report, null, 2) + "\n");
   console.log(renderMarkdown(report));
   console.log(verdictLine(report));
+  const outage = outageLine(report);
+  if (outage) console.log(outage);
 }
 
 main().catch((err) => {

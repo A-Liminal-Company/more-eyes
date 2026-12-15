@@ -134,6 +134,32 @@ export function verdictLine(report: Report): string {
   return `MODEL_WATCH: failures=${failedModels(report.health).length} new=${recentCandidates(report).length}`;
 }
 
+/**
+ * A whole-system outage, as opposed to one flaky model: no key at all, or not
+ * a single model returned a review on any fixture. That pattern (every model,
+ * every fixture, "401 User not found") ran for seven weeks in late 2026 while
+ * the weekly issue quietly collected comments. An outage gets its own line so
+ * the workflow can turn red and send an alert instead of just commenting.
+ * Returns the reason, or null when at least one review came back.
+ */
+export function outageReason(report: Report): string | null {
+  if (report.healthSkipped) return "no OpenRouter key reached the weekly check, so no model was tested";
+  if (report.health.length === 0) return null;
+  const anyOk = report.health.some((h) => h.runs.small.ok || h.runs.large.ok);
+  if (anyOk) return null;
+  const errors = [...new Set(report.health.flatMap((h) => [h.runs.small.error, h.runs.large.error]))]
+    .filter(Boolean)
+    .slice(0, 3)
+    .join("; ");
+  return `every model failed every test review (${errors || "no error text"})`;
+}
+
+/** Machine-readable outage line for the workflow, or null. One line, no pipes. */
+export function outageLine(report: Report): string | null {
+  const reason = outageReason(report);
+  return reason ? `MODEL_WATCH_OUTAGE: ${reason.replace(/\s+/g, " ")}` : null;
+}
+
 /** Whether the workflow should open/update an issue. Quiet weeks stay quiet. */
 export function needsAttention(report: Report): boolean {
   return failedModels(report.health).length > 0 || recentCandidates(report).length > 0;

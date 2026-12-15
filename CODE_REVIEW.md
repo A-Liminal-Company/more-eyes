@@ -50,16 +50,16 @@ or reused, even once resolved, so changelog entries stay meaningful.
 | R-9 | Reliability | High | Fixed `max_tokens` starves reasoning models before the tool call | 🔴 Open | `src/lib/providers/openrouter.ts`, `src/lib/models.ts` |
 | R-10 | Reliability | Medium | Gemini 3.5 Flash returns no structured review | 🔴 Open | `src/lib/models.ts`, `scripts/check-models.ts` |
 | C-8 | Code quality | High | `action/dist` not reproducible from `action/src` | ✅ Fixed | `action/dist/index.js`, `.github/workflows/ci.yml` |
-| S-11 | Security | Medium | Model-authored text fenced in one place, raw in another | 🔴 Open | `action/src/report.ts` |
+| S-11 | Security | Medium | Model-authored text fenced in one place, raw in another | ✅ Fixed | `action/src/report.ts`, `action/src/comments.ts` |
 | A11Y-5 | Accessibility | Medium | `opacity-70` text fails WCAG AA on high/medium cards | 🔴 Open | `src/app/review/[id]/findings-list.tsx` |
 | T-4 | Test coverage | Medium | Action and MCP entry points untested | 🔴 Open | `action/src/main.ts`, `mcp-server/src/index.ts` |
 | C-9 | Code quality | Medium | Review doc and skill went stale against the code | 🟡 Partial | `CODE_REVIEW.md`, `.claude/skills/more-eyes-review/SKILL.md` |
 | S-12 | Security | Low | CSP allows `script-src 'unsafe-inline'` in production | 🔴 Open | `src/proxy.ts` |
 | R-7 | Reliability | Low | Request-size guard bypassable without `content-length` | 🔴 Open | `src/app/api/reviews/route.ts` |
-| C-10 | Code quality | Low | `comment_mode` defaults to `both` but does nothing | 🔴 Open | `action/action.yml` |
+| C-10 | Code quality | Low | `comment_mode` defaults to `both` but does nothing | ✅ Fixed | `action/action.yml`, `action/src/comments.ts` |
 | C-11 | Code quality | Low | `.env.example` misrepresents `ANTHROPIC_API_KEY` | 🔴 Open | `.env.example` |
 
-**30 fixed · 2 partial · 9 open** — the 25 findings from passes 1–2 all still
+**32 fixed · 2 partial · 7 open** (S-11 and C-10 fixed 2026-12-14) — the 25 findings from passes 1–2 all still
 hold (re-verified against the code, not the doc). Pass 3 added 12: the four
 High ones are fixed, the rest are open by choice pending a go-ahead on Medium
 priority. See the note on what "0 open" did and did not mean at the end of the
@@ -484,10 +484,12 @@ closing pass below — it applies just as much to these counts.
   in submitted code should not be able to rewrite the verdict's framing. GitHub
   sanitizes HTML in job summaries, so this is layout and content spoofing rather
   than XSS.
-- **Done:** Nothing yet.
-- **Remains:** All of it. The fix is small — route every model-authored field
-  through the existing `fence()` or an inline-escaping equivalent, noting that
-  titles sit in a heading where fencing is wrong and escaping is right.
+- **Done:** 2026-12-14. `inlineEscape()` in `action/src/comments.ts` flattens
+  newlines, entity-encodes `<`, `>` and `&`, and backslash-escapes inline
+  markdown. Titles, descriptions, assumptions, rationales and locations go
+  through it in the job summary, the sticky PR comment and line comments.
+  Covered by `comments.test.ts` ("cannot be spoofed by a model description").
+- **Remains:** Nothing.
 
 ### A11Y-5 — `opacity-70` text fails WCAG AA on high/medium cards
 - **Priority:** Medium · **Status:** 🔴 Open
@@ -585,9 +587,12 @@ closing pass below — it applies just as much to these counts.
   description and `action/README.md`, so this is a papercut rather than a
   deception. But a default naming behaviour that does not exist invites a
   consumer to configure it and conclude the Action is broken.
-- **Done:** Nothing.
-- **Remains:** Either default it to `summary`, which is what actually happens,
-  or implement M3. The former is a one-line change.
+- **Done:** 2026-12-14. M3 reporting built: `summary` posts one PR comment
+  updated in place (found by a hidden marker), `inline` posts line comments
+  for findings at least `min_agreement` models share, `both` does both, `none`
+  is job summary only. Failures to comment warn and never change the verdict.
+- **Remains:** The cross-push new/persistent/fixed delta embedded in the
+  sticky comment (docs/pr-action-design.md) is not built.
 
 ### C-11 — `.env.example` misrepresents `ANTHROPIC_API_KEY`
 - **Priority:** Low · **Status:** 🔴 Open

@@ -1,0 +1,7 @@
+{
+  "id": "clean-sql-orders-shipped-index",
+  "title": "Track shipped time on orders",
+  "description": "Adds orders.shipped_at and an index to speed up the per-shop recent orders query.",
+  "diff": "diff --git a/db/migrations/0043_orders_shipped_at.sql b/db/migrations/0043_orders_shipped_at.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/0043_orders_shipped_at.sql\n@@ -0,0 +1,14 @@\n+-- Track when an order left the warehouse.\n+BEGIN;\n+\n+ALTER TABLE orders ADD COLUMN shipped_at timestamptz;\n+\n+-- Backfill: orders already marked shipped get their last update time.\n+UPDATE orders\n+SET shipped_at = updated_at\n+WHERE status = 'shipped' AND shipped_at IS NULL;\n+\n+CREATE INDEX IF NOT EXISTS idx_orders_shop_created\n+  ON orders (shop_id, created_at DESC);\n+\n+COMMIT;\n",
+  "bug": null
+}

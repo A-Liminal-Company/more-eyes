@@ -1,0 +1,27 @@
+{
+  "id": "ctx-route-shadowed-by-param",
+  "title": "Add invoice CSV export route",
+  "description": "Adds GET /invoices/export so finance can download all invoices for the org as CSV.",
+  "diff": "diff --git a/src/routes/invoices.ts b/src/routes/invoices.ts\n--- a/src/routes/invoices.ts\n+++ b/src/routes/invoices.ts\n@@ -25,6 +25,10 @@\n   res.status(204).end();\n });\n \n+invoices.get(\"/invoices/export\", async (req, res) => {\n+  const rows = await db.invoices.findMany({ orgId: req.user.orgId });\n+  res.type(\"text/csv\").send(toCsv(rows));\n+});\n \n invoices.delete(\"/invoices/:id\", async (req, res) => {\n   await db.invoices.delete({ id: req.params.id, orgId: req.user.orgId });\n",
+  "bug": {
+    "file": "src/routes/invoices.ts",
+    "lines": [
+      28,
+      28
+    ],
+    "keywords": [
+      "shadow",
+      "order",
+      "param",
+      "unreachable",
+      "never match",
+      "/:id",
+      "registered",
+      "route"
+    ],
+    "category": "logic"
+  },
+  "files": {
+    "src/routes/invoices.ts": "import { Router } from \"express\";\nimport { db } from \"../db\";\nimport { requireAuth } from \"../middleware/auth\";\nimport { toCsv } from \"../lib/csv\";\n\nexport const invoices = Router();\n\ninvoices.use(requireAuth);\n\ninvoices.get(\"/invoices\", async (req, res) => {\n  const rows = await db.invoices.findMany({ orgId: req.user.orgId });\n  res.json(rows);\n});\n\ninvoices.get(\"/invoices/:id\", async (req, res) => {\n  const row = await db.invoices.find({ id: req.params.id, orgId: req.user.orgId });\n  if (!row) return res.status(404).json({ error: \"not found\" });\n  res.json(row);\n});\n\ninvoices.post(\"/invoices/:id/void\", async (req, res) => {\n  const row = await db.invoices.find({ id: req.params.id, orgId: req.user.orgId });\n  if (!row) return res.status(404).json({ error: \"not found\" });\n  await db.invoices.update({ id: row.id }, { voidedAt: new Date() });\n  res.status(204).end();\n});\n\ninvoices.get(\"/invoices/export\", async (req, res) => {\n  const rows = await db.invoices.findMany({ orgId: req.user.orgId });\n  res.type(\"text/csv\").send(toCsv(rows));\n});\n\ninvoices.delete(\"/invoices/:id\", async (req, res) => {\n  await db.invoices.delete({ id: req.params.id, orgId: req.user.orgId });\n  res.status(204).end();\n});\n"
+  }
+}

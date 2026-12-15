@@ -1,0 +1,22 @@
+{
+  "id": "inverted-session-expiry",
+  "title": "Add session validation helper",
+  "description": "Adds requireValidSession for use in route guards.",
+  "diff": "diff --git a/src/auth/session.ts b/src/auth/session.ts\n--- a/src/auth/session.ts\n+++ b/src/auth/session.ts\n@@ -1,3 +1,12 @@\n import { AuthError } from \"./errors\";\n import type { Session } from \"../types\";\n \n+export function requireValidSession(session: Session | null) {\n+  if (!session) {\n+    throw new AuthError(\"no session\");\n+  }\n+  if (session.expiresAt > Date.now()) {\n+    throw new AuthError(\"session expired\");\n+  }\n+  return session;\n+}\n",
+  "bug": {
+    "file": "src/auth/session.ts",
+    "lines": [
+      8,
+      8
+    ],
+    "keywords": [
+      "inverted",
+      "comparison",
+      "condition",
+      "expiresat",
+      "operator",
+      "reversed"
+    ],
+    "category": "bug"
+  }
+}

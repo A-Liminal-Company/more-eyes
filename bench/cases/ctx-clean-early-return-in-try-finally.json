@@ -1,0 +1,10 @@
+{
+  "id": "ctx-clean-early-return-in-try-finally",
+  "title": "Skip accounts with no changes during sync",
+  "description": "Avoids pushing an update to the CRM when nothing changed since the last sync.",
+  "diff": "diff --git a/src/jobs/syncAccounts.ts b/src/jobs/syncAccounts.ts\n--- a/src/jobs/syncAccounts.ts\n+++ b/src/jobs/syncAccounts.ts\n@@ -17,6 +17,11 @@\n     const account = await db.accounts.find({ id: accountId });\n     if (!account) return false;\n \n+    const last = await db.syncState.find({ accountId });\n+    if (last && last.hash === account.hash) {\n+      logger.info(\"no changes, skipping\", { accountId });\n+      return true;\n+    }\n \n     await crm.upsert(account);\n     await db.syncState.upsert({ accountId, hash: account.hash });\n",
+  "bug": null,
+  "files": {
+    "src/jobs/syncAccounts.ts": "import { db } from \"../db\";\nimport { crm } from \"../lib/crm\";\nimport { acquireLock, releaseLock } from \"../lib/locks\";\nimport { logger } from \"../lib/logger\";\n\nconst LOCK_TTL_MS = 5 * 60 * 1000;\n\nexport async function syncAccount(accountId: string): Promise<boolean> {\n  const lockKey = \"sync:account:\" + accountId;\n  const got = await acquireLock(lockKey, LOCK_TTL_MS);\n  if (!got) {\n    logger.info(\"sync already running\", { accountId });\n    return false;\n  }\n\n  try {\n    const account = await db.accounts.find({ id: accountId });\n    if (!account) return false;\n\n    const last = await db.syncState.find({ accountId });\n    if (last && last.hash === account.hash) {\n      logger.info(\"no changes, skipping\", { accountId });\n      return true;\n    }\n\n    await crm.upsert(account);\n    await db.syncState.upsert({ accountId, hash: account.hash });\n    return true;\n  } catch (err) {\n    logger.error(\"sync failed\", { accountId, err });\n    throw err;\n  } finally {\n    await releaseLock(lockKey);\n  }\n}\n"
+  }
+}

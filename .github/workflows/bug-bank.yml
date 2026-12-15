@@ -1,0 +1,70 @@
+name: Bug Bank
+
+# Scores every rostered reviewer against bench/cases: planted bugs caught,
+# false alarms on clean changes, and what the 2-model panel catches. Roughly
+# $3-8 of OpenRouter spend per run, so it runs only when started by hand
+# (Actions > Bug Bank > Run workflow), e.g. before and after a prompt or
+# roster change. Posts the scoreboard to one issue (label `bug-bank`).
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Comma-separated model ids (empty = whole roster)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Run bug bank
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MODELS: ${{ inputs.models }}
+        run: |
+          if [ -n "$MODELS" ]; then
+            npm run --silent bench -- --models "$MODELS" --json bug-bank.json > bug-bank.md
+          else
+            npm run --silent bench -- --json bug-bank.json > bug-bank.md
+          fi
+
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -s bug-bank.md ]; then cat bug-bank.md >> "$GITHUB_STEP_SUMMARY"; else echo "No scoreboard (bench step failed)."; fi
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bug-bank
+          path: bug-bank.json
+          if-no-files-found: warn
+          retention-days: 90
+
+      # Scoreboard text includes case titles only (repo-controlled), but it
+      # still travels as a file, never inside a shell command line.
+      - name: Post to the bug-bank issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -s bug-bank.md ]; then echo "No scoreboard to post (bench step failed)."; exit 0; fi
+          gh label create bug-bank --description "Weekly bug bank scores" --color 0e8a16 2>/dev/null || true
+          existing=$(gh issue list --label bug-bank --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file bug-bank.md
+          else
+            gh issue create --title "Bug bank scores" --label bug-bank --body-file bug-bank.md
+          fi

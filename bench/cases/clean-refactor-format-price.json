@@ -1,0 +1,7 @@
+{
+  "id": "clean-refactor-format-price",
+  "title": "Extract price formatting into a shared helper",
+  "description": "Moves the inline price formatter into lib/money so the cart and receipt share it.",
+  "diff": "diff --git a/src/lib/money.ts b/src/lib/money.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/lib/money.ts\n@@ -0,0 +1,5 @@\n+export function formatPrice(cents: number, currency = \"$\"): string {\n+  const sign = cents < 0 ? \"-\" : \"\";\n+  const abs = Math.abs(cents);\n+  return sign + currency + (abs / 100).toFixed(2);\n+}\ndiff --git a/src/components/Cart.tsx b/src/components/Cart.tsx\n--- a/src/components/Cart.tsx\n+++ b/src/components/Cart.tsx\n@@ -1,17 +1,14 @@\n import type { CartItem } from \"../types\";\n+import { formatPrice } from \"../lib/money\";\n \n-function fmt(cents: number) {\n-  return \"$\" + (cents / 100).toFixed(2);\n-}\n-\n export function Cart({ items }: { items: CartItem[] }) {\n   const total = items.reduce((sum, i) => sum + i.priceCents * i.quantity, 0);\n   return (\n     <ul>\n       {items.map((i) => (\n-        <li key={i.id}>{i.name}: {fmt(i.priceCents)}</li>\n+        <li key={i.id}>{i.name}: {formatPrice(i.priceCents)}</li>\n       ))}\n-      <li>Total: {fmt(total)}</li>\n+      <li>Total: {formatPrice(total)}</li>\n     </ul>\n   );\n }\n",
+  "bug": null
+}

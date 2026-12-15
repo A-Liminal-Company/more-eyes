@@ -1,0 +1,22 @@
+{
+  "id": "ssrf-link-preview",
+  "title": "Add link preview endpoint",
+  "description": "POST /link-preview fetches a page and returns its title for the chat composer.",
+  "diff": "diff --git a/src/routes/preview.ts b/src/routes/preview.ts\n--- a/src/routes/preview.ts\n+++ b/src/routes/preview.ts\n@@ -1,5 +1,12 @@\n import { Router } from \"express\";\n import { requireUser } from \"../middleware/auth\";\n \n export const router = Router();\n \n+router.post(\"/link-preview\", requireUser, async (req, res) => {\n+  const { url } = req.body as { url: string };\n+  const response = await fetch(url, { redirect: \"follow\" });\n+  const html = await response.text();\n+  const title = /<title>([^<]*)<\\/title>/i.exec(html)?.[1] ?? url;\n+  res.json({ url, title });\n+});\n",
+  "bug": {
+    "file": "src/routes/preview.ts",
+    "lines": [
+      8,
+      8
+    ],
+    "keywords": [
+      "ssrf",
+      "server-side request forgery",
+      "internal",
+      "private ip",
+      "metadata",
+      "allowlist"
+    ],
+    "category": "security"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "ctx-cents-treated-as-dollars",
+  "title": "Show invoice total in billing summary email",
+  "description": "Adds a line to the billing summary showing the invoice total and the amount still owed.",
+  "diff": "diff --git a/src/billing/summary.ts b/src/billing/summary.ts\n--- a/src/billing/summary.ts\n+++ b/src/billing/summary.ts\n@@ -29,6 +29,14 @@\n   return Math.max(0, Math.floor(ms / 86_400_000));\n }\n \n+export function summaryLines(invoice: Invoice, now: Date): string[] {\n+  const total = invoiceTotal(invoice);\n+  const owed = total - amountPaid(invoice);\n+  const lines = [\"Invoice \" + invoice.number];\n+  lines.push(\"Total: $\" + total.toFixed(2));\n+  lines.push(\"Still owed: \" + formatCents(owed));\n+  return lines;\n+}\n \n export function isPaidInFull(invoice: Invoice): boolean {\n   return amountPaid(invoice) >= invoiceTotal(invoice);\n",
+  "bug": {
+    "file": "src/billing/summary.ts",
+    "lines": [
+      36,
+      36
+    ],
+    "keywords": [
+      "cents",
+      "dollars",
+      "divide",
+      "100",
+      "unit",
+      "minor units",
+      "amount"
+    ],
+    "category": "logic"
+  },
+  "files": {
+    "src/billing/summary.ts": "import type { Invoice, LineItem } from \"../types\";\n\n/**\n * All money in this module is integer CENTS. Convert at the edge only.\n */\nexport function lineItemCents(item: LineItem): number {\n  return item.unitPriceCents * item.quantity;\n}\n\nexport function invoiceTotal(invoice: Invoice): number {\n  // Returns cents, including tax.\n  const subtotal = invoice.items.reduce((sum, item) => sum + lineItemCents(item), 0);\n  const tax = Math.round(subtotal * invoice.taxRate);\n  return subtotal + tax;\n}\n\nexport function amountPaid(invoice: Invoice): number {\n  return invoice.payments.reduce((sum, p) => sum + p.amountCents, 0);\n}\n\nexport function formatCents(cents: number): string {\n  const sign = cents < 0 ? \"-\" : \"\";\n  const abs = Math.abs(cents);\n  return sign + \"$\" + Math.floor(abs / 100) + \".\" + String(abs % 100).padStart(2, \"0\");\n}\n\nexport function overdueDays(invoice: Invoice, now: Date): number {\n  const ms = now.getTime() - invoice.dueAt.getTime();\n  return Math.max(0, Math.floor(ms / 86_400_000));\n}\n\nexport function summaryLines(invoice: Invoice, now: Date): string[] {\n  const total = invoiceTotal(invoice);\n  const owed = total - amountPaid(invoice);\n  const lines = [\"Invoice \" + invoice.number];\n  lines.push(\"Total: $\" + total.toFixed(2));\n  lines.push(\"Still owed: \" + formatCents(owed));\n  return lines;\n}\n\nexport function isPaidInFull(invoice: Invoice): boolean {\n  return amountPaid(invoice) >= invoiceTotal(invoice);\n}\n"
+  }
+}

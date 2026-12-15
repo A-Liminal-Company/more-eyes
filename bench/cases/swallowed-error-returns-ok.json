@@ -1,0 +1,22 @@
+{
+  "id": "swallowed-error-returns-ok",
+  "title": "Sync customers to the CRM after signup",
+  "description": "Adds syncCustomer, which pushes email and plan to the CRM.",
+  "diff": "diff --git a/src/integrations/crm.ts b/src/integrations/crm.ts\n--- a/src/integrations/crm.ts\n+++ b/src/integrations/crm.ts\n@@ -1,4 +1,12 @@\n import { crm } from \"../lib/crm-client\";\n import { logger } from \"../lib/logger\";\n import type { Customer } from \"../types\";\n \n+export async function syncCustomer(customer: Customer): Promise<{ ok: boolean }> {\n+  try {\n+    await crm.upsert(customer.id, { email: customer.email, plan: customer.plan });\n+  } catch (err) {\n+    logger.error(\"crm sync failed\", err);\n+  }\n+  return { ok: true };\n+}\n",
+  "bug": {
+    "file": "src/integrations/crm.ts",
+    "lines": [
+      8,
+      11
+    ],
+    "keywords": [
+      "swallow",
+      "error",
+      "catch",
+      "always returns",
+      "ok: true",
+      "success"
+    ],
+    "category": "reliability"
+  }
+}

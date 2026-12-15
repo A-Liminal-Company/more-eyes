@@ -1,0 +1,7 @@
+{
+  "id": "clean-add-slugify-tests",
+  "title": "Add slugify helper with unit tests",
+  "description": "Introduces slugify for URL-friendly names and covers it with vitest tests.",
+  "diff": "diff --git a/src/lib/slugify.ts b/src/lib/slugify.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/lib/slugify.ts\n@@ -0,0 +1,6 @@\n+export function slugify(input: string): string {\n+  return input\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n+}\ndiff --git a/src/lib/slugify.test.ts b/src/lib/slugify.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/lib/slugify.test.ts\n@@ -0,0 +1,16 @@\n+import { describe, expect, it } from \"vitest\";\n+import { slugify } from \"./slugify\";\n+\n+describe(\"slugify\", () => {\n+  it(\"lower-cases and joins words with dashes\", () => {\n+    expect(slugify(\"Hello, World!\")).toBe(\"hello-world\");\n+  });\n+\n+  it(\"collapses repeated separators and trims the ends\", () => {\n+    expect(slugify(\"  Already--slugged  \")).toBe(\"already-slugged\");\n+  });\n+\n+  it(\"returns an empty string when nothing is usable\", () => {\n+    expect(slugify(\"!!!\")).toBe(\"\");\n+  });\n+});\n",
+  "bug": null
+}
