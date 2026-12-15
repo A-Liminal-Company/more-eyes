@@ -2,6 +2,9 @@ name: Consensus Review
 
 on:
   pull_request:
+    # Every run is paid model time. Drafts are skipped below, so the review
+    # runs once a PR is marked ready, then on each new push.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -10,9 +13,20 @@ permissions:
   # action only warns when it cannot comment.
   pull-requests: write
 
+# Two quick pushes to one PR: stop the older review, only the newest counts.
+concurrency:
+  group: consensus-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
+    # Drafts wait until they are marked ready (that event runs the review).
+    # Dependabot PRs get no repo secrets, so they could only ever fail
+    # "not reviewed"; they are version bumps that CI and CodeQL still test.
+    # A skipped job still satisfies a required check.
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # The PR head, not GitHub's default merge commit: the action reads the
       # changed files from here for context, and their line numbers must match
