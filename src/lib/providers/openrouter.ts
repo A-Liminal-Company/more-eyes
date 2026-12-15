@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { ReviewError } from "../errors";
 import { withProviderRouting } from "../provider-policy";
+import { assertUnderCap, recordSpend } from "../spend";
 import {
   isUsableReview,
   reviewResultSchema,
@@ -52,6 +53,8 @@ async function reviewOnce(
     throw new ReviewError("OPENROUTER_API_KEY is not configured on the server.");
   }
 
+  assertUnderCap(providerModel);
+
   const client = new OpenAI({
     apiKey,
     baseURL: "https://openrouter.ai/api/v1",
@@ -99,6 +102,9 @@ async function reviewOnce(
       }`
     );
   }
+
+  // Billed whether or not the answer turns out usable, so recorded first.
+  recordSpend(providerModel, completion.usage);
 
   const choice = completion.choices[0];
   const toolCall = choice?.message?.tool_calls?.[0];

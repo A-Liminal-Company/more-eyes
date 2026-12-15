@@ -13,9 +13,11 @@ import {
   type RedTeamResult,
 } from "../../src/lib/redteam";
 import { reviewWithModels } from "../../src/lib/review";
+import { capReached, formatSpend, setSpendCap, spendCap, spendTotal } from "../../src/lib/spend";
 import { buildLineComments, buildStickyBody, dedupeLineComments, STICKY_MARKER } from "./comments";
 import { batchPaths, buildFileContext, buildRules, RULE_FILES, type ReadFile } from "./context";
 import { chunkFiles, filterFiles, highRiskFiles, parseDiffFiles } from "./diff";
+import { nextReviewedThrough, planIncremental, readReviewedThrough, reviewedThroughMarker } from "./incremental";
 import {
   buildReport,
   evaluateCoverage,
@@ -133,6 +135,16 @@ export async function run(): Promise<void> {
   const rulesMax = Number(core.getInput("rules_max_chars") || "6000");
   const maxBatches = Number(core.getInput("max_batches")) || 0;
   const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
+  const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
+  // Dollars per run; 0 or blank = no cap. See src/lib/spend.ts.
+  setSpendCap(Number(core.getInput("max_cost_usd") || "0"));
+  // The marker lives in the sticky comment, so no sticky comment, no
+  // incremental review. And a severity gate judges the whole PR, which a
+  // delta review cannot see, so a gated run always reviews everything.
+  const incrementalOn =
+    (core.getInput("incremental") || "true").trim().toLowerCase() === "true" &&
+    (commentMode === "summary" || commentMode === "both") &&
+    failOnSeverity === "none";
 
   // Read by the shared library from the environment, same contract as the key.
   // Set after the risk tier is known, below.
@@ -143,6 +155,8 @@ export async function run(): Promise<void> {
   if (redteamMax) process.env.REDTEAM_MAX_FINDINGS = redteamMax;
 
   let rawDiff: string;
+  let plan: ReturnType<typeof planIncremental> = { kind: "full", reason: "incremental reviews are off" };
+  let previousReviewedThrough: string | null = null;
   let title: string;
   let description: string;
   if (source.kind === "file") {
@@ -168,16 +182,78 @@ export async function run(): Promise<void> {
     const octokit = github.getOctokit(token as string);
     const { owner, repo } = context.repo;
     const pull_number = pullRequest!.number;
+    const head = pullRequest!.head.sha as string;
+    if (incrementalOn) {
+      try {
+        const comments = await octokit.paginate(octokit.rest.issues.listComments, {
+          owner,
+          repo,
+          issue_number: pull_number,
+          per_page: 100,
+        });
+        // Only the action's own comment: anyone can type the marker.
+        const sticky = comments.find(
+          (comment) => comment.body?.startsWith(STICKY_MARKER) && comment.user?.login === "github-actions[bot]"
+        );
+        previousReviewedThrough = readReviewedThrough(sticky?.body);
+        let compareStatus: string | undefined;
+        if (previousReviewedThrough && previousReviewedThrough !== head && context.payload.action === "synchronize") {
+          const compare = await octokit.rest.repos.compareCommitsWithBasehead({
+            owner,
+            repo,
+            basehead: `${previousReviewedThrough}...${head}`,
+            per_page: 1,
+          });
+          compareStatus = compare.data.status;
+        }
+        plan = planIncremental({
+          enabled: true,
+          eventAction: context.payload.action,
+          reviewedThrough: previousReviewedThrough,
+          head,
+          compareStatus,
+        });
+      } catch (err) {
+        // Any doubt means a full review, never a skipped one.
+        core.info(`Incremental check failed, reviewing everything: ${err instanceof Error ? err.message : String(err)}`);
+        plan = { kind: "full", reason: "could not read the last review" };
+      }
+    }
+    if (plan.kind === "unchanged") {
+      const note = `Nothing new since ${plan.base.slice(0, 7)}, which More Eyes already reviewed in full.`;
+      core.info(note);
+      await core.summary.addHeading("More Eyes").addRaw(note).write();
+      core.setOutput("skipped", "false");
+      core.setOutput("reviewed", "true");
+      core.setOutput("findings_count", "0");
+      core.setOutput("cost_usd", "0.00");
+      return;
+    }
     try {
-      const response = await octokit.rest.pulls.get({
-        owner,
-        repo,
-        pull_number,
-        mediaType: { format: "diff" },
-      });
-      // Requesting the diff media type makes `data` a raw diff string, not the
-      // typed pull-request object the client's types otherwise assume.
-      rawDiff = response.data as unknown as string;
+      if (plan.kind === "delta") {
+        const response = await octokit.rest.repos.compareCommitsWithBasehead({
+          owner,
+          repo,
+          basehead: `${plan.base}...${head}`,
+          mediaType: { format: "diff" },
+        });
+        rawDiff = response.data as unknown as string;
+        core.info(`Incremental review: only the changes since ${plan.base.slice(0, 7)}.`);
+        core.summary.addRaw(
+          `> **New changes only:** this push is reviewed from ${plan.base.slice(0, 7)}, the last commit More Eyes reviewed in full. ` +
+            "Earlier findings are in earlier runs and line comments.\n\n"
+        );
+      } else {
+        const response = await octokit.rest.pulls.get({
+          owner,
+          repo,
+          pull_number,
+          mediaType: { format: "diff" },
+        });
+        // Requesting the diff media type makes `data` a raw diff string, not the
+        // typed pull-request object the client's types otherwise assume.
+        rawDiff = response.data as unknown as string;
+      }
     } catch (err) {
       core.setFailed(`Failed to fetch PR diff: ${err instanceof Error ? err.message : String(err)}`);
       return;
@@ -329,16 +405,24 @@ export async function run(): Promise<void> {
   core.info(`Total: ${allGroups.length} grouped finding(s)`);
 
   const coverage = evaluateCoverage(okPerBatch, minModels, modelIds.length);
+  // Once the cap is hit it is the likeliest reason a run fell short, and
+  // "fewer than 2 models succeeded" alone would send people to the wrong log.
+  if (!coverage.complete && capReached() && coverage.reason) {
+    coverage.reason = `${coverage.reason} The spending cap of $${spendCap().toFixed(2)} per review was reached; raise max_cost_usd or split the PR.`;
+  }
   if (!coverage.complete) {
     core.summary.addRaw(`> **${coverage.reason}**\n\n`);
   }
+  const costLine = `Model cost for this review: ${formatSpend()}${Number.isFinite(spendCap()) ? `, cap $${spendCap().toFixed(2)}` : ""}.`;
+  core.info(costLine);
+  core.setOutput("cost_usd", spendTotal().toFixed(2));
   if (dropped > 0) {
     core.summary.addRaw(
       `> **Partial review.** ${dropped} batch(es) of the diff were over \`max_batches\`=${maxBatches} ` +
         "and were not reviewed. Treat what follows as covering only part of the change.\n\n"
     );
   }
-  const summaryMarkdown = renderSummary(allGroups, modelIds.length, allRedTeam);
+  const summaryMarkdown = `${renderSummary(allGroups, modelIds.length, allRedTeam)}\n\n<sub>${costLine}</sub>`;
   await core.summary.addRaw(summaryMarkdown).write();
   core.setOutput("findings_count", String(allGroups.length));
   core.setOutput("skipped", "false");
@@ -378,7 +462,6 @@ export async function run(): Promise<void> {
 
   // PR comments. Best effort: a token without pull-requests: write (fork PRs,
   // or a workflow that never granted it) gets a warning, never a changed verdict.
-  const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
   if (source.kind === "pr" && token && commentMode !== "none") {
     const octokit = github.getOctokit(token);
     const { owner, repo } = context.repo;
@@ -387,7 +470,10 @@ export async function run(): Promise<void> {
     if (commentMode === "summary" || commentMode === "both") {
       try {
         const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
-        const body = buildStickyBody(header + summaryMarkdown, runUrl);
+        const reviewedThrough = incrementalOn
+          ? nextReviewedThrough(coverage.complete && dropped === 0, pullRequest!.head.sha as string, previousReviewedThrough)
+          : null;
+        const body = buildStickyBody(header + summaryMarkdown, runUrl, reviewedThrough ? reviewedThroughMarker(reviewedThrough) : "");
         const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
         // Author check too: anyone can write the marker into a comment of
         // their own, and the action must never edit or trust that one.

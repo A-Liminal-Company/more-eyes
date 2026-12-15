@@ -33065,8 +33065,10 @@ function buildLineComments(groups, files, totalModels, minAgreement) {
     return comments;
 }
 /** The sticky comment body: marker, the summary, and a size guard. */
-function buildStickyBody(summaryMarkdown, runUrl) {
-    const footer = `\n\n<sub>Updated by More Eyes on each push. [Full run](${runUrl})</sub>`;
+function buildStickyBody(summaryMarkdown, runUrl, trailer = "") {
+    // The trailer (the reviewed-through marker) sits in the footer so the cut
+    // below can never drop it.
+    const footer = `\n\n<sub>Updated by More Eyes on each push. [Full run](${runUrl})</sub>${trailer ? `\n${trailer}` : ""}`;
     let body = `${exports.STICKY_MARKER}\n${summaryMarkdown}`;
     if (body.length + footer.length > exports.MAX_COMMENT_CHARS) {
         body = `${body.slice(0, exports.MAX_COMMENT_CHARS - footer.length - 80)}\n\n…(cut to fit; the full report is in the run summary)`;
@@ -33409,6 +33411,86 @@ function highRiskFiles(files, globs) {
 
 /***/ }),
 
+/***/ 92415:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+/**
+ * Review only what is new since the last complete review.
+ *
+ * A PR that gets ten fix-up pushes used to pay for ten full reviews of the
+ * same code. Now the sticky summary comment records the last commit that was
+ * reviewed in full ("reviewed through"), and a later push reviews only the
+ * diff from that commit to the new head.
+ *
+ * Safety rests on three rules:
+ * - The marker is trusted only in the comment the action itself wrote
+ *   (author github-actions[bot]); anyone else can type the same text.
+ * - It moves forward only when a review was complete (every batch had enough
+ *   models and nothing was truncated). A failed or partial review keeps the old
+ *   marker, so the next push re-covers everything after the last good review.
+ * - The delta is used only when the old commit is an ancestor of the new head
+ *   (GitHub's compare says "ahead"). A force-push or rebase means the old
+ *   review no longer describes this history, so the run falls back to a full
+ *   review.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.REVIEWED_MARKER_PREFIX = void 0;
+exports.readReviewedThrough = readReviewedThrough;
+exports.reviewedThroughMarker = reviewedThroughMarker;
+exports.planIncremental = planIncremental;
+exports.nextReviewedThrough = nextReviewedThrough;
+exports.REVIEWED_MARKER_PREFIX = "<!-- more-eyes:reviewed-through ";
+const SHA = /^[0-9a-f]{40}$/;
+/** The reviewed-through commit recorded in a sticky body, or null. */
+function readReviewedThrough(body) {
+    if (!body)
+        return null;
+    const start = body.indexOf(exports.REVIEWED_MARKER_PREFIX);
+    if (start < 0)
+        return null;
+    const rest = body.slice(start + exports.REVIEWED_MARKER_PREFIX.length);
+    const sha = rest.slice(0, 40);
+    return SHA.test(sha) && rest.slice(40, 44) === " -->" ? sha : null;
+}
+function reviewedThroughMarker(sha) {
+    if (!SHA.test(sha))
+        throw new Error(`Not a commit sha: ${sha}`);
+    return `${exports.REVIEWED_MARKER_PREFIX}${sha} -->`;
+}
+/**
+ * Decides between a full review and a delta from what the event and the
+ * sticky comment say. `compareStatus` is GitHub's compare status for
+ * `base...head` (only asked for when there is a base to compare).
+ */
+function planIncremental(input) {
+    if (!input.enabled)
+        return { kind: "full", reason: "incremental reviews are off" };
+    // Opened, reopened, ready for review: always the whole PR.
+    if (input.eventAction !== "synchronize")
+        return { kind: "full", reason: "first review of this PR" };
+    if (!input.reviewedThrough)
+        return { kind: "full", reason: "no earlier complete review" };
+    if (input.reviewedThrough === input.head)
+        return { kind: "unchanged", base: input.head };
+    if (input.compareStatus === "identical")
+        return { kind: "unchanged", base: input.reviewedThrough };
+    if (input.compareStatus === "ahead")
+        return { kind: "delta", base: input.reviewedThrough };
+    return { kind: "full", reason: "history was rewritten since the last review" };
+}
+/**
+ * The marker to write after this run: the new head when this run's review
+ * was complete, otherwise the earlier one carried forward (or none).
+ */
+function nextReviewedThrough(complete, head, previous) {
+    return complete ? head : previous;
+}
+
+
+/***/ }),
+
 /***/ 41730:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -33457,9 +33539,11 @@ const github = __importStar(__nccwpck_require__(93228));
 const consensus_1 = __nccwpck_require__(22190);
 const redteam_1 = __nccwpck_require__(79419);
 const review_1 = __nccwpck_require__(74369);
+const spend_1 = __nccwpck_require__(58245);
 const comments_1 = __nccwpck_require__(59333);
 const context_1 = __nccwpck_require__(40788);
 const diff_1 = __nccwpck_require__(19952);
+const incremental_1 = __nccwpck_require__(92415);
 const report_1 = __nccwpck_require__(70665);
 const source_1 = __nccwpck_require__(4998);
 function parseList(input) {
@@ -33564,6 +33648,15 @@ async function run() {
     const rulesMax = Number(core.getInput("rules_max_chars") || "6000");
     const maxBatches = Number(core.getInput("max_batches")) || 0;
     const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
+    const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
+    // Dollars per run; 0 or blank = no cap. See src/lib/spend.ts.
+    (0, spend_1.setSpendCap)(Number(core.getInput("max_cost_usd") || "0"));
+    // The marker lives in the sticky comment, so no sticky comment, no
+    // incremental review. And a severity gate judges the whole PR, which a
+    // delta review cannot see, so a gated run always reviews everything.
+    const incrementalOn = (core.getInput("incremental") || "true").trim().toLowerCase() === "true" &&
+        (commentMode === "summary" || commentMode === "both") &&
+        failOnSeverity === "none";
     // Read by the shared library from the environment, same contract as the key.
     // Set after the risk tier is known, below.
     let redteamModel = core.getInput("redteam_model").trim();
@@ -33574,6 +33667,8 @@ async function run() {
     if (redteamMax)
         process.env.REDTEAM_MAX_FINDINGS = redteamMax;
     let rawDiff;
+    let plan = { kind: "full", reason: "incremental reviews are off" };
+    let previousReviewedThrough = null;
     let title;
     let description;
     if (source.kind === "file") {
@@ -33599,16 +33694,76 @@ async function run() {
         const octokit = github.getOctokit(token);
         const { owner, repo } = context.repo;
         const pull_number = pullRequest.number;
+        const head = pullRequest.head.sha;
+        if (incrementalOn) {
+            try {
+                const comments = await octokit.paginate(octokit.rest.issues.listComments, {
+                    owner,
+                    repo,
+                    issue_number: pull_number,
+                    per_page: 100,
+                });
+                // Only the action's own comment: anyone can type the marker.
+                const sticky = comments.find((comment) => comment.body?.startsWith(comments_1.STICKY_MARKER) && comment.user?.login === "github-actions[bot]");
+                previousReviewedThrough = (0, incremental_1.readReviewedThrough)(sticky?.body);
+                let compareStatus;
+                if (previousReviewedThrough && previousReviewedThrough !== head && context.payload.action === "synchronize") {
+                    const compare = await octokit.rest.repos.compareCommitsWithBasehead({
+                        owner,
+                        repo,
+                        basehead: `${previousReviewedThrough}...${head}`,
+                        per_page: 1,
+                    });
+                    compareStatus = compare.data.status;
+                }
+                plan = (0, incremental_1.planIncremental)({
+                    enabled: true,
+                    eventAction: context.payload.action,
+                    reviewedThrough: previousReviewedThrough,
+                    head,
+                    compareStatus,
+                });
+            }
+            catch (err) {
+                // Any doubt means a full review, never a skipped one.
+                core.info(`Incremental check failed, reviewing everything: ${err instanceof Error ? err.message : String(err)}`);
+                plan = { kind: "full", reason: "could not read the last review" };
+            }
+        }
+        if (plan.kind === "unchanged") {
+            const note = `Nothing new since ${plan.base.slice(0, 7)}, which More Eyes already reviewed in full.`;
+            core.info(note);
+            await core.summary.addHeading("More Eyes").addRaw(note).write();
+            core.setOutput("skipped", "false");
+            core.setOutput("reviewed", "true");
+            core.setOutput("findings_count", "0");
+            core.setOutput("cost_usd", "0.00");
+            return;
+        }
         try {
-            const response = await octokit.rest.pulls.get({
-                owner,
-                repo,
-                pull_number,
-                mediaType: { format: "diff" },
-            });
-            // Requesting the diff media type makes `data` a raw diff string, not the
-            // typed pull-request object the client's types otherwise assume.
-            rawDiff = response.data;
+            if (plan.kind === "delta") {
+                const response = await octokit.rest.repos.compareCommitsWithBasehead({
+                    owner,
+                    repo,
+                    basehead: `${plan.base}...${head}`,
+                    mediaType: { format: "diff" },
+                });
+                rawDiff = response.data;
+                core.info(`Incremental review: only the changes since ${plan.base.slice(0, 7)}.`);
+                core.summary.addRaw(`> **New changes only:** this push is reviewed from ${plan.base.slice(0, 7)}, the last commit More Eyes reviewed in full. ` +
+                    "Earlier findings are in earlier runs and line comments.\n\n");
+            }
+            else {
+                const response = await octokit.rest.pulls.get({
+                    owner,
+                    repo,
+                    pull_number,
+                    mediaType: { format: "diff" },
+                });
+                // Requesting the diff media type makes `data` a raw diff string, not the
+                // typed pull-request object the client's types otherwise assume.
+                rawDiff = response.data;
+            }
         }
         catch (err) {
             core.setFailed(`Failed to fetch PR diff: ${err instanceof Error ? err.message : String(err)}`);
@@ -33734,14 +33889,22 @@ async function run() {
     }
     core.info(`Total: ${allGroups.length} grouped finding(s)`);
     const coverage = (0, report_1.evaluateCoverage)(okPerBatch, minModels, modelIds.length);
+    // Once the cap is hit it is the likeliest reason a run fell short, and
+    // "fewer than 2 models succeeded" alone would send people to the wrong log.
+    if (!coverage.complete && (0, spend_1.capReached)() && coverage.reason) {
+        coverage.reason = `${coverage.reason} The spending cap of $${(0, spend_1.spendCap)().toFixed(2)} per review was reached; raise max_cost_usd or split the PR.`;
+    }
     if (!coverage.complete) {
         core.summary.addRaw(`> **${coverage.reason}**\n\n`);
     }
+    const costLine = `Model cost for this review: ${(0, spend_1.formatSpend)()}${Number.isFinite((0, spend_1.spendCap)()) ? `, cap $${(0, spend_1.spendCap)().toFixed(2)}` : ""}.`;
+    core.info(costLine);
+    core.setOutput("cost_usd", (0, spend_1.spendTotal)().toFixed(2));
     if (dropped > 0) {
         core.summary.addRaw(`> **Partial review.** ${dropped} batch(es) of the diff were over \`max_batches\`=${maxBatches} ` +
             "and were not reviewed. Treat what follows as covering only part of the change.\n\n");
     }
-    const summaryMarkdown = (0, report_1.renderSummary)(allGroups, modelIds.length, allRedTeam);
+    const summaryMarkdown = `${(0, report_1.renderSummary)(allGroups, modelIds.length, allRedTeam)}\n\n<sub>${costLine}</sub>`;
     await core.summary.addRaw(summaryMarkdown).write();
     core.setOutput("findings_count", String(allGroups.length));
     core.setOutput("skipped", "false");
@@ -33778,7 +33941,6 @@ async function run() {
     }
     // PR comments. Best effort: a token without pull-requests: write (fork PRs,
     // or a workflow that never granted it) gets a warning, never a changed verdict.
-    const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
     if (source.kind === "pr" && token && commentMode !== "none") {
         const octokit = github.getOctokit(token);
         const { owner, repo } = context.repo;
@@ -33787,7 +33949,10 @@ async function run() {
         if (commentMode === "summary" || commentMode === "both") {
             try {
                 const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
-                const body = (0, comments_1.buildStickyBody)(header + summaryMarkdown, runUrl);
+                const reviewedThrough = incrementalOn
+                    ? (0, incremental_1.nextReviewedThrough)(coverage.complete && dropped === 0, pullRequest.head.sha, previousReviewedThrough)
+                    : null;
+                const body = (0, comments_1.buildStickyBody)(header + summaryMarkdown, runUrl, reviewedThrough ? (0, incremental_1.reviewedThroughMarker)(reviewedThrough) : "");
                 const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
                 // Author check too: anyone can write the marker into a comment of
                 // their own, and the action must never edit or trust that one.
@@ -34888,6 +35053,7 @@ exports.reviewWithOpenRouter = reviewWithOpenRouter;
 const openai_1 = __importDefault(__nccwpck_require__(82011));
 const errors_1 = __nccwpck_require__(88594);
 const provider_policy_1 = __nccwpck_require__(97183);
+const spend_1 = __nccwpck_require__(58245);
 const validation_1 = __nccwpck_require__(66678);
 const shared_1 = __nccwpck_require__(66019);
 /**
@@ -34915,6 +35081,7 @@ async function reviewOnce(providerModel, input) {
     if (!apiKey) {
         throw new errors_1.ReviewError("OPENROUTER_API_KEY is not configured on the server.");
     }
+    (0, spend_1.assertUnderCap)(providerModel);
     const client = new openai_1.default({
         apiKey,
         baseURL: "https://openrouter.ai/api/v1",
@@ -34954,6 +35121,8 @@ async function reviewOnce(providerModel, input) {
         console.error(`[review] OpenRouter request failed (${providerModel}):`, err);
         throw new errors_1.ReviewError(`OpenRouter request failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // Billed whether or not the answer turns out usable, so recorded first.
+    (0, spend_1.recordSpend)(providerModel, completion.usage);
     const choice = completion.choices[0];
     const toolCall = choice?.message?.tool_calls?.[0];
     if (!toolCall || !("function" in toolCall)) {
@@ -35198,6 +35367,7 @@ const openai_1 = __importDefault(__nccwpck_require__(82011));
 const consensus_1 = __nccwpck_require__(22190);
 const shared_1 = __nccwpck_require__(66019);
 const provider_policy_1 = __nccwpck_require__(97183);
+const spend_1 = __nccwpck_require__(58245);
 const VERDICTS = ["confirmed", "needs_context", "refuted"];
 /**
  * Badge and disclosure wording for a verdict, shared by the review page and the
@@ -35486,6 +35656,7 @@ function parseRedTeamResult(raw) {
     };
 }
 async function redTeamOne(client, model, group, input) {
+    (0, spend_1.assertUnderCap)(`red team (${model})`);
     const completion = await (0, shared_1.withDeadline)(client.chat.completions.create((0, provider_policy_1.withProviderRouting)({
         model,
         max_tokens: 2048,
@@ -35505,6 +35676,7 @@ async function redTeamOne(client, model, group, input) {
             { role: "user", content: buildPrompt(group, input) },
         ],
     })), `red team (${model})`);
+    (0, spend_1.recordSpend)(model, completion.usage);
     const toolCall = completion.choices[0]?.message?.tool_calls?.[0];
     if (!toolCall || !("function" in toolCall))
         return null;
@@ -35605,6 +35777,88 @@ async function reviewWithModels(modelIds, input) {
             return { modelId, status: "failed", error };
         }
     }));
+}
+
+
+/***/ }),
+
+/***/ 58245:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.setSpendCap = setSpendCap;
+exports.spendCap = spendCap;
+exports.resetSpend = resetSpend;
+exports.recordSpend = recordSpend;
+exports.spendTotal = spendTotal;
+exports.spendByModel = spendByModel;
+exports.capReached = capReached;
+exports.assertUnderCap = assertUnderCap;
+exports.formatSpend = formatSpend;
+/**
+ * What a run has spent on model calls, and an optional ceiling on it.
+ *
+ * OpenRouter returns the billed cost of each call in `usage.cost` (US dollars).
+ * Every OpenRouter call site records it here, and checks the cap before it
+ * sends anything, so a run can print its real cost and stop before it eats a
+ * month's budget on one pull request.
+ *
+ * The cap is checked before each call, not reserved ahead of it, so calls
+ * already in flight when the cap is crossed still finish and bill. A run can
+ * end a little over the cap: by at most one batch's worth of parallel calls.
+ *
+ * Module-level on purpose: the action is one process per review. In the web
+ * app nothing sets a cap, so it stays unlimited there.
+ */
+const errors_1 = __nccwpck_require__(88594);
+let spent = 0;
+let cap = Number.POSITIVE_INFINITY;
+const byModel = new Map();
+/** A positive number of dollars sets the cap; anything else removes it. */
+function setSpendCap(usd) {
+    cap = Number.isFinite(usd) && usd > 0 ? usd : Number.POSITIVE_INFINITY;
+}
+function spendCap() {
+    return cap;
+}
+function resetSpend() {
+    spent = 0;
+    cap = Number.POSITIVE_INFINITY;
+    byModel.clear();
+}
+/**
+ * Adds one call's cost. Takes the response's `usage` as-is: a provider that
+ * reports no cost (or a malformed one) adds nothing rather than throwing.
+ */
+function recordSpend(model, usage) {
+    const cost = usage?.cost;
+    if (typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0)
+        return;
+    spent += cost;
+    byModel.set(model, (byModel.get(model) ?? 0) + cost);
+}
+function spendTotal() {
+    return spent;
+}
+/** Cost per model, most expensive first. */
+function spendByModel() {
+    return [...byModel.entries()].sort((a, b) => b[1] - a[1]);
+}
+function capReached() {
+    return spent >= cap;
+}
+/** Throws before a call is sent once the cap is reached. */
+function assertUnderCap(what) {
+    if (capReached()) {
+        throw new errors_1.ReviewError(`${what} not run: the spending cap of $${cap.toFixed(2)} was reached ($${spent.toFixed(2)} spent).`);
+    }
+}
+/** One line for a summary: "$0.42 (claude-sonnet-5 $0.20, gpt-5.5 $0.15, ...)". */
+function formatSpend() {
+    const parts = spendByModel().map(([model, usd]) => `${model.replace(/^[^/]+\//, "")} $${usd.toFixed(2)}`);
+    return `$${spent.toFixed(2)}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
 }
 
 

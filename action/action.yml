@@ -45,6 +45,26 @@ inputs:
       carries on.
     required: false
     default: "both"
+  max_cost_usd:
+    description: >-
+      Spending cap per review run, in US dollars, from the cost OpenRouter
+      reports for each call. Once reached, no further model calls are sent;
+      batches left short count as "not reviewed", so the check goes red
+      instead of passing on a partial review. Calls already running still
+      finish, so a run can end slightly over. 0 or blank = no cap. Every run
+      prints its cost in the summary either way.
+    required: false
+    default: "0"
+  incremental:
+    description: >-
+      true (default) = after a complete review, later pushes to the PR review
+      only the changes since the last fully reviewed commit, which is recorded
+      in the summary comment. Falls back to a full review after a force-push
+      or rebase, when the last review was incomplete, or when no summary
+      comment exists. Off whenever fail_on_severity is set, since that gate
+      judges the whole PR. false = every push reviews the whole PR.
+    required: false
+    default: "true"
   fail_on_severity:
     description: "none | high | medium. Minimum severity that can fail the run."
     required: false
@@ -166,6 +186,8 @@ inputs:
     default: ""
 
 outputs:
+  cost_usd:
+    description: "What this run's model calls cost, in US dollars, as OpenRouter reported it."
   risk:
     description: "high when the change touched high_risk_paths, else normal."
   reviewed:
