@@ -17,7 +17,13 @@ import { capReached, formatSpend, setSpendCap, spendCap, spendTotal } from "../.
 import { buildLineComments, buildStickyBody, dedupeLineComments, STICKY_MARKER } from "./comments";
 import { batchPaths, buildFileContext, buildRules, RULE_FILES, type ReadFile } from "./context";
 import { chunkFiles, filterFiles, highRiskFiles, parseDiffFiles } from "./diff";
-import { nextReviewedThrough, planIncremental, readReviewedThrough, reviewedThroughMarker } from "./incremental";
+import {
+  nextReviewedThrough,
+  planIncremental,
+  readReviewedThrough,
+  reviewedThroughMarker,
+  type ReviewedThrough,
+} from "./incremental";
 import {
   buildReport,
   evaluateCoverage,
@@ -136,8 +142,15 @@ export async function run(): Promise<void> {
   const maxBatches = Number(core.getInput("max_batches")) || 0;
   const failOnTruncation = core.getInput("fail_on_truncation").trim() === "true";
   const commentMode = (core.getInput("comment_mode") || "both").trim().toLowerCase();
-  // Dollars per run; 0 or blank = no cap. See src/lib/spend.ts.
-  setSpendCap(Number(core.getInput("max_cost_usd") || "0"));
+  // Dollars per run; 0 or blank = no cap. See src/lib/spend.ts. A typo must
+  // not quietly remove the cap, so anything else fails the run.
+  const maxCostInput = core.getInput("max_cost_usd").trim();
+  const maxCost = Number(maxCostInput || "0");
+  if (!Number.isFinite(maxCost) || maxCost < 0) {
+    core.setFailed(`max_cost_usd must be a number of dollars (0 = no cap), not "${maxCostInput}".`);
+    return;
+  }
+  setSpendCap(maxCost);
   // The marker lives in the sticky comment, so no sticky comment, no
   // incremental review. And a severity gate judges the whole PR, which a
   // delta review cannot see, so a gated run always reviews everything.
@@ -156,7 +169,10 @@ export async function run(): Promise<void> {
 
   let rawDiff: string;
   let plan: ReturnType<typeof planIncremental> = { kind: "full", reason: "incremental reviews are off" };
-  let previousReviewedThrough: string | null = null;
+  let previousReviewed: ReviewedThrough | null = null;
+  // Risk of the whole PR, for the `risk` output. The roster follows the code
+  // actually reviewed, but a consumer gating on `risk` must see the PR's.
+  let prRiskFiles: string[] | null = null;
   let title: string;
   let description: string;
   if (source.kind === "file") {
@@ -183,6 +199,7 @@ export async function run(): Promise<void> {
     const { owner, repo } = context.repo;
     const pull_number = pullRequest!.number;
     const head = pullRequest!.head.sha as string;
+    const baseRef = (pullRequest!.base?.ref as string | undefined) ?? "";
     if (incrementalOn) {
       try {
         const comments = await octokit.paginate(octokit.rest.issues.listComments, {
@@ -195,13 +212,18 @@ export async function run(): Promise<void> {
         const sticky = comments.find(
           (comment) => comment.body?.startsWith(STICKY_MARKER) && comment.user?.login === "github-actions[bot]"
         );
-        previousReviewedThrough = readReviewedThrough(sticky?.body);
+        previousReviewed = readReviewedThrough(sticky?.body);
         let compareStatus: string | undefined;
-        if (previousReviewedThrough && previousReviewedThrough !== head && context.payload.action === "synchronize") {
+        if (
+          previousReviewed &&
+          previousReviewed.sha !== head &&
+          previousReviewed.base === baseRef &&
+          context.payload.action === "synchronize"
+        ) {
           const compare = await octokit.rest.repos.compareCommitsWithBasehead({
             owner,
             repo,
-            basehead: `${previousReviewedThrough}...${head}`,
+            basehead: `${previousReviewed.sha}...${head}`,
             per_page: 1,
           });
           compareStatus = compare.data.status;
@@ -209,8 +231,9 @@ export async function run(): Promise<void> {
         plan = planIncremental({
           enabled: true,
           eventAction: context.payload.action,
-          reviewedThrough: previousReviewedThrough,
+          reviewed: previousReviewed,
           head,
+          baseRef,
           compareStatus,
         });
       } catch (err) {
@@ -219,16 +242,35 @@ export async function run(): Promise<void> {
         plan = { kind: "full", reason: "could not read the last review" };
       }
     }
+    let fullDiff: string;
+    try {
+      const response = await octokit.rest.pulls.get({
+        owner,
+        repo,
+        pull_number,
+        mediaType: { format: "diff" },
+      });
+      // Requesting the diff media type makes `data` a raw diff string, not the
+      // typed pull-request object the client's types otherwise assume.
+      fullDiff = response.data as unknown as string;
+    } catch (err) {
+      core.setFailed(`Failed to fetch PR diff: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    prRiskFiles = highRiskFiles(parseDiffFiles(fullDiff), parseList(core.getInput("high_risk_paths")));
     if (plan.kind === "unchanged") {
       const note = `Nothing new since ${plan.base.slice(0, 7)}, which More Eyes already reviewed in full.`;
       core.info(note);
       await core.summary.addHeading("More Eyes").addRaw(note).write();
       core.setOutput("skipped", "false");
       core.setOutput("reviewed", "true");
+      core.setOutput("truncated", "false");
+      core.setOutput("risk", prRiskFiles.length > 0 ? "high" : "normal");
       core.setOutput("findings_count", "0");
       core.setOutput("cost_usd", "0.00");
       return;
     }
+    rawDiff = fullDiff;
     try {
       if (plan.kind === "delta") {
         const response = await octokit.rest.repos.compareCommitsWithBasehead({
@@ -243,16 +285,6 @@ export async function run(): Promise<void> {
           `> **New changes only:** this push is reviewed from ${plan.base.slice(0, 7)}, the last commit More Eyes reviewed in full. ` +
             "Earlier findings are in earlier runs and line comments.\n\n"
         );
-      } else {
-        const response = await octokit.rest.pulls.get({
-          owner,
-          repo,
-          pull_number,
-          mediaType: { format: "diff" },
-        });
-        // Requesting the diff media type makes `data` a raw diff string, not the
-        // typed pull-request object the client's types otherwise assume.
-        rawDiff = response.data as unknown as string;
       }
     } catch (err) {
       core.setFailed(`Failed to fetch PR diff: ${err instanceof Error ? err.message : String(err)}`);
@@ -283,7 +315,7 @@ export async function run(): Promise<void> {
       }${redteamModel ? " with the red-team pass" : ""} reviewed it.\n\n`
     );
   }
-  core.setOutput("risk", risky.length > 0 ? "high" : "normal");
+  core.setOutput("risk", (prRiskFiles ?? risky).length > 0 ? "high" : "normal");
   if (redteamModel) process.env.REDTEAM_MODEL = redteamModel;
   const { kept: batches, dropped } = capBatches(chunkFiles(files, maxChars), maxBatches);
   if (dropped > 0) {
@@ -382,12 +414,18 @@ export async function run(): Promise<void> {
     // the setting says "per submission" — a silent overrun on the one knob
     // that exists to bound spend. Selection is deterministic, so asking for
     // the selection here yields exactly what redTeamGroups will attempt.
-    const attempting = selectForRedTeam(batchGroups, redTeamBudget).length;
+    // The red-team pass is an extra. With a cap set, it stops at 75% of the
+    // cap so the remaining batches' required reviews keep the money they need.
+    const redTeamAllowed = !(Number.isFinite(spendCap()) && spendTotal() >= 0.75 * spendCap());
+    if (!redTeamAllowed && selectForRedTeam(batchGroups, redTeamBudget).length > 0) {
+      core.info("Red-team pass skipped for this batch: 75% of the spending cap is used.");
+    }
+    const attempting = redTeamAllowed ? selectForRedTeam(batchGroups, redTeamBudget).length : 0;
     const verdicts = await redTeamGroups(
       batchGroups,
       modelFindings,
       { code, language: "mixed", format: "diff" },
-      redTeamBudget
+      redTeamAllowed ? redTeamBudget : 0
     );
     redTeamBudget -= attempting;
 
@@ -471,9 +509,15 @@ export async function run(): Promise<void> {
       try {
         const header = coverage.complete ? "" : `> **${coverage.reason}**\n\n`;
         const reviewedThrough = incrementalOn
-          ? nextReviewedThrough(coverage.complete && dropped === 0, pullRequest!.head.sha as string, previousReviewedThrough)
+          ? nextReviewedThrough(
+              coverage.complete && dropped === 0,
+              pullRequest!.head.sha as string,
+              (pullRequest!.base?.ref as string | undefined) ?? "",
+              previousReviewed
+            )
           : null;
-        const body = buildStickyBody(header + summaryMarkdown, runUrl, reviewedThrough ? reviewedThroughMarker(reviewedThrough) : "");
+        const marker = reviewedThrough ? reviewedThroughMarker(reviewedThrough.sha, reviewedThrough.base) : "";
+        const body = buildStickyBody(header + summaryMarkdown, runUrl, marker);
         const existing = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
         // Author check too: anyone can write the marker into a comment of
         // their own, and the action must never edit or trust that one.
