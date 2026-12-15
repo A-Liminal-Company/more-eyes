@@ -24,7 +24,9 @@ jobs:
     # Dependabot PRs get no repo secrets, so they could only ever fail
     # "not reviewed"; they are version bumps that CI and CodeQL still test.
     # A skipped job still satisfies a required check.
-    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'dependabot[bot]'
+    # Only Dependabot's own pushes skip: if a person pushes to its branch,
+    # github.actor is that person and the review runs.
+    if: github.event.pull_request.draft == false && !(github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

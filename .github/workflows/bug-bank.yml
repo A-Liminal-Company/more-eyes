@@ -43,7 +43,7 @@ jobs:
       - name: Publish summary
         if: always()
         run: |
-          if [ -f bug-bank.md ]; then cat bug-bank.md >> "$GITHUB_STEP_SUMMARY"; else echo "No scoreboard (bench step failed)."; fi
+          if [ -s bug-bank.md ]; then cat bug-bank.md >> "$GITHUB_STEP_SUMMARY"; else echo "No scoreboard (bench step failed)."; fi
 
       - uses: actions/upload-artifact@v7
         if: always()
