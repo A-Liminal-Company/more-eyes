@@ -136,8 +136,10 @@ export function buildLineComments(
 }
 
 /** The sticky comment body: marker, the summary, and a size guard. */
-export function buildStickyBody(summaryMarkdown: string, runUrl: string): string {
-  const footer = `\n\n<sub>Updated by More Eyes on each push. [Full run](${runUrl})</sub>`;
+export function buildStickyBody(summaryMarkdown: string, runUrl: string, trailer = ""): string {
+  // The trailer (the reviewed-through marker) sits in the footer so the cut
+  // below can never drop it.
+  const footer = `\n\n<sub>Updated by More Eyes on each push. [Full run](${runUrl})</sub>${trailer ? `\n${trailer}` : ""}`;
   let body = `${STICKY_MARKER}\n${summaryMarkdown}`;
   if (body.length + footer.length > MAX_COMMENT_CHARS) {
     body = `${body.slice(0, MAX_COMMENT_CHARS - footer.length - 80)}\n\n…(cut to fit; the full report is in the run summary)`;

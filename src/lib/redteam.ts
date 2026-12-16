@@ -12,6 +12,7 @@ import {
   withDeadline,
 } from "./providers/shared";
 import { withProviderRouting } from "./provider-policy";
+import { assertUnderCap, recordSpend } from "./spend";
 import type { Finding } from "./validation";
 
 /**
@@ -408,6 +409,7 @@ async function redTeamOne(
   group: FindingGroup,
   input: { code: string; language: string; format?: "code" | "diff" }
 ): Promise<RedTeamResult | null> {
+  assertUnderCap(`red team (${model})`);
   const completion = await withDeadline(
     client.chat.completions.create(
       withProviderRouting({
@@ -432,6 +434,7 @@ async function redTeamOne(
     ),
     `red team (${model})`
   );
+  recordSpend(model, completion.usage);
 
   const toolCall = completion.choices[0]?.message?.tool_calls?.[0];
   if (!toolCall || !("function" in toolCall)) return null;

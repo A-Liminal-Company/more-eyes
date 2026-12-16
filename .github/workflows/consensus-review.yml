@@ -90,6 +90,11 @@ jobs:
           # already saves more than this costs on ordinary PRs.
           context_max_chars: "15000"
           rules_max_chars: "3000"
+          # Per-run ceiling. A run that would pass it stops and goes red as
+          # "not reviewed" instead of eating the month's budget on one PR.
+          # Later pushes review only what changed (incremental, the default),
+          # so the cap mostly bites on a PR's first review.
+          max_cost_usd: "1.50"
 
       # Only for "not reviewed", not for findings: that is the failure that
       # used to pass green. Needs the action's own copy of the alert script,

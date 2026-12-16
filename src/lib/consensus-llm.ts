@@ -6,6 +6,7 @@ import type {
 } from "./consensus";
 import { keyFindings } from "./consensus";
 import { withProviderRouting } from "./provider-policy";
+import { capReached, recordSpend } from "./spend";
 import {
   MAX_RETRIES,
   REQUEST_TIMEOUT_MS,
@@ -152,6 +153,8 @@ export async function proposeMerges(
 
   // Nothing to merge with fewer than two groups.
   if (!model || !apiKey || groups.length < 2) return null;
+  // An optional extra: skipped, never an error, once the cap is reached.
+  if (capReached()) return null;
 
   try {
     const client = new OpenAI({
@@ -185,6 +188,7 @@ export async function proposeMerges(
       ),
       `consensus merge (${model})`
     );
+    recordSpend(model, completion.usage);
 
     const toolCall = completion.choices[0]?.message?.tool_calls?.[0];
     if (!toolCall || !("function" in toolCall)) return null;

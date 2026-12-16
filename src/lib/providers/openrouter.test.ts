@@ -105,3 +105,26 @@ describe("reviewWithOpenRouter", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("reviewWithOpenRouter spending", () => {
+  beforeEach(async () => {
+    create.mockReset();
+    process.env.OPENROUTER_API_KEY = "test-key";
+    (await import("../spend")).resetSpend();
+  });
+
+  it("records the cost of a call even when its answer is unusable", async () => {
+    const spend = await import("../spend");
+    create.mockResolvedValue({ usage: { cost: 0.04 }, choices: [{ finish_reason: "length", message: {} }] });
+    await expect(reviewWithOpenRouter("openai/gpt-5.5", input)).rejects.toThrow();
+    expect(spend.spendTotal()).toBeCloseTo(0.04);
+  });
+
+  it("sends nothing once the spending cap is reached", async () => {
+    const spend = await import("../spend");
+    spend.setSpendCap(0.01);
+    spend.recordSpend("openai/gpt-5.5", { cost: 0.02 });
+    await expect(reviewWithOpenRouter("openai/gpt-5.5", input)).rejects.toThrow(/spending cap/);
+    expect(create).not.toHaveBeenCalled();
+  });
+});
