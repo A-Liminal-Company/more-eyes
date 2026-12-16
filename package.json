@@ -18,7 +18,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
     "@prisma/client": "^6.19.3",
-    "next": "16.4.6",
+    "next": "16.5.1",
     "openai": "^7.74.1",
     "prisma": "^6.19.3",
     "react": "19.3.1",
