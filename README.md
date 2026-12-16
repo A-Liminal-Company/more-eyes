@@ -167,6 +167,14 @@ Edit the list in `src/lib/models.ts`. Three things to know before adding one:
   framework versions you actually ship will produce confident, wrong findings
   about current APIs. This is what ruled out Meta's models here.
 
+## Key watch
+
+Every day (`.github/workflows/key-watch.yml`) one lookup on OpenRouter's
+`/api/v1/key` checks the review key without making any model calls. It emails
+`ALERT_EMAIL_TO` and turns red when the key is dead or missing, or when less
+than 20% of its spending limit is left (`scripts/key-budget.sh`;
+`WARN_REMAINING_FRACTION` changes the level). A key with no limit never alerts.
+
 ## Model watch
 
 Every Monday (`.github/workflows/model-watch.yml`, also runnable by hand) the

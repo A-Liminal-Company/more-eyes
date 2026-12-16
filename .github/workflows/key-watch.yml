@@ -1,0 +1,46 @@
+name: Key Watch
+
+# Daily: is the OpenRouter key alive, and is more than 20% of its monthly limit
+# left? If not, email ALERT_EMAIL_TO, so the money running out is news before
+# reviews start failing, not after. Costs no model calls (one key lookup) and
+# no Actions minutes (public repo).
+on:
+  schedule:
+    - cron: "23 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  key-watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the key's budget
+        id: budget
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set +e
+          bash scripts/key-budget.sh key-budget.txt
+          code=$?
+          echo "alert=$([ "$code" = 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          [ "$code" = 0 ] || [ "$code" = 2 ]
+
+      - name: Email the alert
+        if: steps.budget.outputs.alert == 'true'
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+        run: |
+          echo >> key-budget.txt
+          echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> key-budget.txt
+          bash scripts/send-alert.sh "More Eyes: OpenRouter key needs attention" key-budget.txt
+          # Red too, so the Actions tab shows it even before the email secrets exist.
+          exit 1

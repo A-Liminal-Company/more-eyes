@@ -66,13 +66,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
-          # Risk tiers. Ordinary changes get three models; anything touching
-          # auth, the provider layer, the API, workflows, the action itself or
-          # dependencies gets the whole roster plus the red-team pass. This is
-          # still where the full set meets real traffic, now only where the
-          # extra spend buys something.
+          # Risk tiers. Ordinary changes get three models. The whole roster
+          # plus the red-team pass is kept for code that guards access or
+          # handles secrets: auth and rate limits, the API routes, the provider
+          # client that holds the key, the action's own input and file handling,
+          # the alert and key-check scripts, and the workflows that pass secrets.
+          # Dependency bumps and the rest of the action stay on three models:
+          # they made 15 of the last 25 PRs "high risk" (2026-12-15; this list: 3) while the
+          # extra models had nothing more to say about a version number. CI,
+          # CodeQL and Dependabot cover those.
           models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash
-          high_risk_paths: .github/**,action/**,scripts/send-alert.sh,src/proxy.ts,src/lib/access-token.ts,src/lib/client-key.ts,src/lib/rate-limit.ts,src/lib/provider-policy.ts,src/lib/providers/**,src/app/api/**,prisma/**,**/package.json
+          high_risk_paths: .github/workflows/**,scripts/send-alert.sh,scripts/key-check.sh,src/proxy.ts,src/lib/access-token.ts,src/lib/client-key.ts,src/lib/rate-limit.ts,src/lib/provider-policy.ts,src/lib/providers/openrouter.ts,src/app/api/**,action/src/source.ts,action/src/context.ts
           # Nova 2 Lite left out (bug bank 2026-12-14: ran out of output tokens
           # on 2 of 30 cases and raised the most false alarms on clean changes,
           # 4 of 7, while catching nothing the others missed). It stays in the
