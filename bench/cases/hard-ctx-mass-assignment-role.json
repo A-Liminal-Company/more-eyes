@@ -1,0 +1,26 @@
+{
+  "id": "hard-ctx-mass-assignment-role",
+  "title": "Add PATCH /account for profile edits",
+  "description": "Lets a signed-in user change their display name and avatar, and adds account deletion as a soft delete.",
+  "diff": "diff --git a/src/routes/account.ts b/src/routes/account.ts\n--- a/src/routes/account.ts\n+++ b/src/routes/account.ts\n@@ -10,5 +10,28 @@\n \n account.get(\"/account\", requireAuth, async (req, res) => {\n   const user = await db.users.get({ id: req.user.id });\n   res.json({ id: user.id, email: user.email, name: user.name, role: user.role });\n });\n+\n+account.patch(\"/account\", requireAuth, async (req, res) => {\n+  const name = typeof req.body.name === \"string\" ? req.body.name.trim() : undefined;\n+  if (name !== undefined && (name.length === 0 || name.length > 80)) {\n+    return res.status(400).json({ error: \"invalid name\" });\n+  }\n+  const updated = await updateUser(req.user.id, { ...req.body, name, updatedAt: new Date() });\n+  res.json({ id: updated.id, email: updated.email, name: updated.name });\n+});\n+\n+account.post(\"/account/avatar\", requireAuth, async (req, res) => {\n+  const url = String(req.body.url ?? \"\");\n+  if (!/^https:\\/\\/cdn\\.example\\.com\\//.test(url)) {\n+    return res.status(400).json({ error: \"avatar must be hosted on our CDN\" });\n+  }\n+  await updateUser(req.user.id, { avatarUrl: url });\n+  res.status(204).end();\n+});\n+\n+account.delete(\"/account\", requireAuth, async (req, res) => {\n+  await updateUser(req.user.id, { deletedAt: new Date() });\n+  res.status(204).end();\n+});\n",
+  "bug": {
+    "file": "src/routes/account.ts",
+    "lines": [
+      21,
+      21
+    ],
+    "keywords": [
+      "mass assignment",
+      "req.body",
+      "role",
+      "privilege",
+      "spread",
+      "allowlist",
+      "whitelist"
+    ],
+    "category": "security"
+  },
+  "files": {
+    "src/routes/account.ts": "import { Router } from \"express\";\nimport { db } from \"../db\";\nimport { requireAuth } from \"../middleware/auth\";\n\nexport const account = Router();\n\nasync function updateUser(id: string, patch: Record<string, unknown>) {\n  return db.users.update({ id }, patch);\n}\n\naccount.get(\"/account\", requireAuth, async (req, res) => {\n  const user = await db.users.get({ id: req.user.id });\n  res.json({ id: user.id, email: user.email, name: user.name, role: user.role });\n});\n\naccount.patch(\"/account\", requireAuth, async (req, res) => {\n  const name = typeof req.body.name === \"string\" ? req.body.name.trim() : undefined;\n  if (name !== undefined && (name.length === 0 || name.length > 80)) {\n    return res.status(400).json({ error: \"invalid name\" });\n  }\n  const updated = await updateUser(req.user.id, { ...req.body, name, updatedAt: new Date() });\n  res.json({ id: updated.id, email: updated.email, name: updated.name });\n});\n\naccount.post(\"/account/avatar\", requireAuth, async (req, res) => {\n  const url = String(req.body.url ?? \"\");\n  if (!/^https:\\/\\/cdn\\.example\\.com\\//.test(url)) {\n    return res.status(400).json({ error: \"avatar must be hosted on our CDN\" });\n  }\n  await updateUser(req.user.id, { avatarUrl: url });\n  res.status(204).end();\n});\n\naccount.delete(\"/account\", requireAuth, async (req, res) => {\n  await updateUser(req.user.id, { deletedAt: new Date() });\n  res.status(204).end();\n});\n"
+  }
+}

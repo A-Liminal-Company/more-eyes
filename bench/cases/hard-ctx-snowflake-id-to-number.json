@@ -1,0 +1,26 @@
+{
+  "id": "hard-ctx-snowflake-id-to-number",
+  "title": "Expose a paginated events feed",
+  "description": "Adds listEvents, which returns a page of an account's events with a cursor for the next page.",
+  "diff": "diff --git a/src/services/events.ts b/src/services/events.ts\n--- a/src/services/events.ts\n+++ b/src/services/events.ts\n@@ -21,1 +21,32 @@\n type EventRow = { id: string; kind: string; payload: unknown; created_at: Date };\n+\n+export type EventDto = { id: number; kind: string; payload: unknown; createdAt: string };\n+\n+function toDto(row: EventRow): EventDto {\n+  return {\n+    id: Number(row.id),\n+    kind: row.kind,\n+    payload: row.payload,\n+    createdAt: row.created_at.toISOString(),\n+  };\n+}\n+\n+export async function listEvents(accountId: string, after?: string, limit = 50) {\n+  const rows = await db.query<EventRow>(\n+    \"SELECT id, kind, payload, created_at FROM events \" +\n+      \"WHERE account_id = $1 AND ($2::bigint IS NULL OR id > $2::bigint) \" +\n+      \"ORDER BY id ASC LIMIT $3\",\n+    [accountId, after ?? null, limit]\n+  );\n+  const items = rows.map(toDto);\n+  const next = items.length === limit ? String(items[items.length - 1].id) : null;\n+  return { items, next };\n+}\n+\n+export async function countEvents(accountId: string, kind?: string) {\n+  const rows = await db.query<{ n: string }>(\n+    \"SELECT count(*) AS n FROM events WHERE account_id = $1 AND ($2::text IS NULL OR kind = $2)\",\n+    [accountId, kind ?? null]\n+  );\n+  return Number(rows[0].n);\n+}\n",
+  "bug": {
+    "file": "src/services/events.ts",
+    "lines": [
+      27,
+      27
+    ],
+    "keywords": [
+      "precision",
+      "2^53",
+      "max_safe_integer",
+      "bigint",
+      "snowflake",
+      "truncat",
+      "rounded"
+    ],
+    "category": "bug"
+  },
+  "files": {
+    "src/services/events.ts": "import { db } from \"../db\";\n\nconst EPOCH = 1700000000000n;\nlet sequence = 0n;\n\nexport function newEventId(): bigint {\n  sequence = (sequence + 1n) & 0xfffn;\n  return ((BigInt(Date.now()) - EPOCH) << 22n) | sequence;\n}\n\nexport async function recordEvent(accountId: string, kind: string, payload: unknown) {\n  const id = newEventId();\n  await db.query(\n    \"INSERT INTO events (id, account_id, kind, payload) VALUES ($1, $2, $3, $4)\",\n    [id.toString(), accountId, kind, payload]\n  );\n  return id;\n}\n\ntype EventRow = { id: string; kind: string; payload: unknown; created_at: Date };\ntype EventRow = { id: string; kind: string; payload: unknown; created_at: Date };\n\nexport type EventDto = { id: number; kind: string; payload: unknown; createdAt: string };\n\nfunction toDto(row: EventRow): EventDto {\n  return {\n    id: Number(row.id),\n    kind: row.kind,\n    payload: row.payload,\n    createdAt: row.created_at.toISOString(),\n  };\n}\n\nexport async function listEvents(accountId: string, after?: string, limit = 50) {\n  const rows = await db.query<EventRow>(\n    \"SELECT id, kind, payload, created_at FROM events \" +\n      \"WHERE account_id = $1 AND ($2::bigint IS NULL OR id > $2::bigint) \" +\n      \"ORDER BY id ASC LIMIT $3\",\n    [accountId, after ?? null, limit]\n  );\n  const items = rows.map(toDto);\n  const next = items.length === limit ? String(items[items.length - 1].id) : null;\n  return { items, next };\n}\n\nexport async function countEvents(accountId: string, kind?: string) {\n  const rows = await db.query<{ n: string }>(\n    \"SELECT count(*) AS n FROM events WHERE account_id = $1 AND ($2::text IS NULL OR kind = $2)\",\n    [accountId, kind ?? null]\n  );\n  return Number(rows[0].n);\n}\n"
+  }
+}

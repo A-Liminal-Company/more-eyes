@@ -1,0 +1,7 @@
+{
+  "id": "hard-clean-sanitized-article-html",
+  "title": "Render article bodies as rich text",
+  "description": "ArticleBody shows the stored article HTML with a small set of formatting tags.",
+  "diff": "diff --git a/src/components/ArticleBody.tsx b/src/components/ArticleBody.tsx\n--- a/src/components/ArticleBody.tsx\n+++ b/src/components/ArticleBody.tsx\n@@ -1,2 +1,26 @@\n import { useMemo } from \"react\";\n+import DOMPurify from \"isomorphic-dompurify\";\n \n+const ALLOWED_TAGS = [\n+  \"p\", \"a\", \"ul\", \"ol\", \"li\", \"strong\", \"em\", \"code\", \"pre\",\n+  \"blockquote\", \"h2\", \"h3\",\n+];\n+const ALLOWED_ATTR = [\"href\", \"title\"];\n+\n+function renderHtml(html: string): string {\n+  return DOMPurify.sanitize(html, {\n+    ALLOWED_TAGS,\n+    ALLOWED_ATTR,\n+    ALLOW_DATA_ATTR: false,\n+  });\n+}\n+\n+export function ArticleBody({ html }: { html: string }) {\n+  const clean = useMemo(() => renderHtml(html), [html]);\n+  return <div className=\"prose\" dangerouslySetInnerHTML={{ __html: clean }} />;\n+}\n+\n+export function ArticleExcerpt({ html, max = 240 }: { html: string; max?: number }) {\n+  const text = useMemo(() => renderHtml(html).replace(/<[^>]+>/g, \" \").trim(), [html]);\n+  return <p className=\"excerpt\">{text.length > max ? text.slice(0, max) + \"...\" : text}</p>;\n+}\n",
+  "bug": null
+}

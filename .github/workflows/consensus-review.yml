@@ -28,7 +28,10 @@ jobs:
     # github.actor is that person and the review runs.
     if: github.event.pull_request.draft == false && !(github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Batches run one after another and each waits on its slowest model; Grok
+    # may take up to 180s, so 15 minutes could cut off a 5-batch review.
+    # This repo is public, so the minutes are free.
+    timeout-minutes: 30
     steps:
       # The PR head, not GitHub's default merge commit: the action reads the
       # changed files from here for context, and their line numbers must match
@@ -80,7 +83,7 @@ jobs:
           # on 2 of 30 cases and raised the most false alarms on clean changes,
           # 4 of 7, while catching nothing the others missed). It stays in the
           # registry, so the weekly model watch keeps checking it.
-          high_risk_models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5,mistral-large-3
+          high_risk_models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5
           high_risk_redteam_model: anthropic/claude-sonnet-5
           # A 500-line changelog reviewed by seven models is spend with no
           # finding at the end of it. README and CONTRIBUTING stay in — they

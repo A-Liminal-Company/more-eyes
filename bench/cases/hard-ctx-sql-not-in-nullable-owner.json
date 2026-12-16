@@ -1,0 +1,26 @@
+{
+  "id": "hard-ctx-sql-not-in-nullable-owner",
+  "title": "Add reporting views for inactive users",
+  "description": "Adds a view of users who have never created a project and an index to support the dormant-session report.",
+  "diff": "diff --git a/db/schema.sql b/db/schema.sql\n--- a/db/schema.sql\n+++ b/db/schema.sql\n@@ -20,5 +20,28 @@\n CREATE TABLE sessions (\n   id          UUID PRIMARY KEY,\n   user_id     BIGINT NOT NULL REFERENCES users(id),\n   last_seen   TIMESTAMPTZ NOT NULL\n );\n+\n+CREATE INDEX sessions_last_seen_idx ON sessions (last_seen);\n+\n+CREATE VIEW users_without_projects AS\n+SELECT u.id, u.email, u.created_at\n+FROM users u\n+WHERE u.deleted_at IS NULL\n+  AND u.id NOT IN (SELECT p.owner_id FROM projects p)\n+  AND u.created_at < now() - INTERVAL '14 days';\n+\n+CREATE VIEW dormant_users AS\n+SELECT u.id, u.email, max(s.last_seen) AS last_seen\n+FROM users u\n+JOIN sessions s ON s.user_id = u.id\n+WHERE u.deleted_at IS NULL\n+GROUP BY u.id, u.email\n+HAVING max(s.last_seen) < now() - INTERVAL '90 days';\n+\n+CREATE VIEW recent_signups AS\n+SELECT id, email, created_at\n+FROM users\n+WHERE deleted_at IS NULL\n+  AND created_at >= now() - INTERVAL '7 days';\n",
+  "bug": {
+    "file": "db/schema.sql",
+    "lines": [
+      32,
+      32
+    ],
+    "keywords": [
+      "not in",
+      "null",
+      "not exists",
+      "owner_id",
+      "nullable",
+      "no rows",
+      "three-valued"
+    ],
+    "category": "bug"
+  },
+  "files": {
+    "db/schema.sql": "CREATE TABLE users (\n  id          BIGSERIAL PRIMARY KEY,\n  email       TEXT NOT NULL UNIQUE,\n  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),\n  deleted_at  TIMESTAMPTZ\n);\n\nCREATE TABLE projects (\n  id          BIGSERIAL PRIMARY KEY,\n  name        TEXT NOT NULL,\n  owner_id    BIGINT REFERENCES users(id) ON DELETE SET NULL,\n  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n\nCREATE TABLE sessions (\n  id          UUID PRIMARY KEY,\n  user_id     BIGINT NOT NULL REFERENCES users(id),\n  last_seen   TIMESTAMPTZ NOT NULL\n);\nCREATE TABLE sessions (\n  id          UUID PRIMARY KEY,\n  user_id     BIGINT NOT NULL REFERENCES users(id),\n  last_seen   TIMESTAMPTZ NOT NULL\n);\n\nCREATE INDEX sessions_last_seen_idx ON sessions (last_seen);\n\nCREATE VIEW users_without_projects AS\nSELECT u.id, u.email, u.created_at\nFROM users u\nWHERE u.deleted_at IS NULL\n  AND u.id NOT IN (SELECT p.owner_id FROM projects p)\n  AND u.created_at < now() - INTERVAL '14 days';\n\nCREATE VIEW dormant_users AS\nSELECT u.id, u.email, max(s.last_seen) AS last_seen\nFROM users u\nJOIN sessions s ON s.user_id = u.id\nWHERE u.deleted_at IS NULL\nGROUP BY u.id, u.email\nHAVING max(s.last_seen) < now() - INTERVAL '90 days';\n\nCREATE VIEW recent_signups AS\nSELECT id, email, created_at\nFROM users\nWHERE deleted_at IS NULL\n  AND created_at >= now() - INTERVAL '7 days';\n"
+  }
+}

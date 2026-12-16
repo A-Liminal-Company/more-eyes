@@ -10,6 +10,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { MODELS } from "../src/lib/models";
+import { spendByModel, spendTotal } from "../src/lib/spend";
 import { reviewCode } from "../src/lib/review";
 import type { Finding } from "../src/lib/validation";
 import { buildFileContext } from "../action/src/context";
@@ -85,7 +86,7 @@ async function main() {
   }
   useContext = process.argv.includes("--context");
   const only = arg("--only");
-  const cases = loadCases().filter((c) => !only || (only === "with-files" ? Boolean(c.files) : c.id === only));
+  const cases = loadCases().filter((c) => !only || (only === "with-files" ? Boolean(c.files) : only.endsWith("*") ? c.id.startsWith(only.slice(0, -1)) : c.id === only));
   const modelIds = (arg("--models")?.split(",").map((s) => s.trim()).filter(Boolean)) ?? MODELS.map((m) => m.id);
 
   const perModel: CaseOutcome[][] = [];
@@ -102,8 +103,29 @@ async function main() {
   const scores = modelIds.map((id, i) => tally(id, cases, perModel[i]));
   const generatedAt = new Date().toISOString();
   const jsonPath = arg("--json");
-  if (jsonPath) writeFileSync(jsonPath, JSON.stringify({ generatedAt, scores, raw }, null, 2) + "\n");
   console.log(renderScoreboard(cases, scores, perModel, MIN_AGREEMENT, generatedAt));
+
+  // What each model cost over this run, as OpenRouter billed it: the number
+  // that decides whether a better score is worth its price.
+  const costByProviderModel = new Map(spendByModel());
+  const costs = modelIds.map((id) => {
+    const providerModel = MODELS.find((m) => m.id === id)?.providerModel ?? id;
+    const usd = costByProviderModel.get(providerModel) ?? 0;
+    return { modelId: id, usd, perCase: cases.length ? usd / cases.length : 0 };
+  });
+  console.log(
+    [
+      "",
+      "### Cost",
+      "",
+      "| Model | Total | Per case |",
+      "| --- | --- | --- |",
+      ...costs.map((c) => `| ${c.modelId} | $${c.usd.toFixed(3)} | $${c.perCase.toFixed(4)} |`),
+      "",
+      `Whole run: $${spendTotal().toFixed(2)}.`,
+    ].join("\n")
+  );
+  if (jsonPath) writeFileSync(jsonPath, JSON.stringify({ generatedAt, scores, costs, raw }, null, 2) + "\n");
 
   // A score from a model that mostly failed is not a score. Exit non-zero so
   // the weekly run shows red instead of posting a hollow scoreboard.

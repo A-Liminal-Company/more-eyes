@@ -1,0 +1,22 @@
+{
+  "id": "hard-timing-unsafe-webhook-sig",
+  "title": "Add signature middleware for incoming billing webhooks",
+  "description": "Parses the x-signature header, rejects stale timestamps and checks the HMAC of the raw body before the route handlers run.",
+  "diff": "diff --git a/src/webhooks/verify.ts b/src/webhooks/verify.ts\n--- a/src/webhooks/verify.ts\n+++ b/src/webhooks/verify.ts\n@@ -1,3 +1,36 @@\n import crypto from \"node:crypto\";\n import type { Request, Response, NextFunction } from \"express\";\n \n+const TOLERANCE_SECONDS = 300;\n+\n+function parseHeader(header: string | undefined) {\n+  const parts = Object.fromEntries(\n+    (header ?? \"\").split(\",\").map((kv) => kv.split(\"=\", 2) as [string, string])\n+  );\n+  const t = Number(parts.t);\n+  const v1 = parts.v1;\n+  if (!Number.isFinite(t) || !v1) return null;\n+  return { t, v1 };\n+}\n+\n+export function verifyWebhook(secret: string) {\n+  return (req: Request, res: Response, next: NextFunction) => {\n+    const parsed = parseHeader(req.header(\"x-signature\"));\n+    if (!parsed) {\n+      return res.status(400).json({ error: \"malformed signature header\" });\n+    }\n+\n+    const age = Math.abs(Date.now() / 1000 - parsed.t);\n+    if (age > TOLERANCE_SECONDS) {\n+      return res.status(400).json({ error: \"timestamp outside tolerance\" });\n+    }\n+\n+    const raw: Buffer = (req as Request & { rawBody: Buffer }).rawBody;\n+    const payload = parsed.t + \".\" + raw.toString(\"utf8\");\n+    const expected = crypto.createHmac(\"sha256\", secret).update(payload).digest(\"hex\");\n+    if (expected !== parsed.v1) {\n+      return res.status(401).json({ error: \"invalid signature\" });\n+    }\n+    next();\n+  };\n+}\n",
+  "bug": {
+    "file": "src/webhooks/verify.ts",
+    "lines": [
+      31,
+      31
+    ],
+    "keywords": [
+      "timing",
+      "constant-time",
+      "constant time",
+      "timingsafeequal",
+      "side channel",
+      "side-channel"
+    ],
+    "category": "security"
+  }
+}

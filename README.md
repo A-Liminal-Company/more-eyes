@@ -35,8 +35,8 @@ Then fill in `.env`:
 | `APP_ACCESS_SECRET` | **Yes** | Gates the whole app. Generate with `openssl rand -hex 32`. Without it every route returns 503 — this looks like a broken app rather than a missing setting, so check it first when nothing loads. |
 | `DATABASE_URL` | Yes | Postgres connection string. Railway injects this automatically; locally point it at your own instance. |
 | `ANTHROPIC_API_KEY` | No | Only needed if you repoint the Claude entry in `src/lib/models.ts` at the direct Anthropic API instead of OpenRouter. |
-| `REVIEW_REQUEST_TIMEOUT_MS` | No | Per-attempt socket timeout. Default 45000. |
-| `REVIEW_DEADLINE_MS` | No | Hard ceiling per model, retries included. Default 90000. |
+| `REVIEW_REQUEST_TIMEOUT_MS` | No | Per-attempt socket timeout. Default 45000 (150000 for Grok models unless either limit is set). |
+| `REVIEW_DEADLINE_MS` | No | Hard ceiling per model, retries included. Default 90000 (180000 for Grok models unless either limit is set). |
 | `TRUSTED_PROXY_HOPS` | No | How many proxies sit in front of the app. Default 1, which is right behind Railway. Only raise it if you add another proxy — see the rate-limiting note below. |
 | `RATE_LIMIT_GLOBAL_MAX` | No | Model calls per minute across all clients combined. Default 120. |
 | `CONSENSUS_MERGE_MODEL` | No | Enables the model-assisted consensus pass. Unset by default; see [Deterministic consensus](#how-it-works). |

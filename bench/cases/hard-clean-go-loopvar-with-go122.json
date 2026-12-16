@@ -1,0 +1,7 @@
+{
+  "id": "hard-clean-go-loopvar-with-go122",
+  "title": "Send email batches in parallel and move to Go 1.22",
+  "description": "Adds a bounded errgroup mailer for batch sends and raises the module's Go version.",
+  "diff": "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -1,7 +1,7 @@\n module github.com/acme/mailer\n \n-go 1.21\n+go 1.22\n \n require (\n \tgolang.org/x/sync v0.6.0\n )\ndiff --git a/internal/mailer/batch.go b/internal/mailer/batch.go\n--- a/internal/mailer/batch.go\n+++ b/internal/mailer/batch.go\n@@ -9,5 +9,20 @@\n \n type Recipient struct {\n \tAddress string\n \tName    string\n }\n+\n+func (m *Mailer) SendBatch(ctx context.Context, recipients []Recipient, tpl Template) error {\n+\tg, ctx := errgroup.WithContext(ctx)\n+\tg.SetLimit(4)\n+\tfor _, r := range recipients {\n+\t\tg.Go(func() error {\n+\t\t\tbody, err := tpl.Render(r)\n+\t\t\tif err != nil {\n+\t\t\t\treturn fmt.Errorf(\"render for %s: %w\", r.Address, err)\n+\t\t\t}\n+\t\t\treturn m.client.Send(ctx, r.Address, body)\n+\t\t})\n+\t}\n+\treturn g.Wait()\n+}\n",
+  "bug": null
+}

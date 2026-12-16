@@ -1,0 +1,23 @@
+{
+  "id": "hard-promise-writes-outlive-transaction",
+  "title": "Create orders with their lines inside one transaction",
+  "description": "placeOrder inserts the order, reserves stock and writes order lines in parallel, then confirms the order with the computed total.",
+  "diff": "diff --git a/src/services/orders.ts b/src/services/orders.ts\n--- a/src/services/orders.ts\n+++ b/src/services/orders.ts\n@@ -1,3 +1,34 @@\n import { db } from \"../db\";\n import { reserveStock } from \"./inventory\";\n \n+type Item = { sku: string; qty: number };\n+\n+export async function placeOrder(userId: string, items: Item[]) {\n+  return db.transaction(async (tx) => {\n+    const order = await tx.orders.insert({ userId, status: \"pending\", total: 0 });\n+\n+    const writes = items.map(async (item) => {\n+      const price = await tx.prices.current(item.sku);\n+      await reserveStock(tx, item.sku, item.qty);\n+      return tx.orderLines.insert({\n+        orderId: order.id,\n+        sku: item.sku,\n+        qty: item.qty,\n+        unitPrice: price,\n+      });\n+    });\n+\n+    const limits = await tx.accountLimits.get(userId);\n+    if (limits.holdOrders) {\n+      return order;\n+    }\n+\n+    const lines = await Promise.all(writes);\n+    const total = lines.reduce((sum, l) => sum + l.unitPrice * l.qty, 0);\n+    if (total > limits.maxOrderTotal) {\n+      throw new Error(\"order exceeds limit\");\n+    }\n+    await tx.orders.update(order.id, { total, status: \"confirmed\" });\n+    return { ...order, total, lines };\n+  });\n+}\n",
+  "bug": {
+    "file": "src/services/orders.ts",
+    "lines": [
+      23,
+      23
+    ],
+    "keywords": [
+      "promise.all",
+      "not awaited",
+      "unawaited",
+      "in flight",
+      "dangling",
+      "unhandled",
+      "commit"
+    ],
+    "category": "reliability"
+  }
+}

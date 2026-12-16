@@ -1,0 +1,24 @@
+{
+  "id": "hard-decimal-even-split-loses-cents",
+  "title": "Split shared invoices between team members",
+  "description": "Adds split_evenly and create_charges so a shared invoice total is divided into one charge per member.",
+  "diff": "diff --git a/billing/split.py b/billing/split.py\n--- a/billing/split.py\n+++ b/billing/split.py\n@@ -1,4 +1,29 @@\n from decimal import Decimal, ROUND_HALF_UP\n \n from .models import Charge\n \n+CENT = Decimal(\"0.01\")\n+\n+\n+def split_evenly(total: Decimal, member_ids: list[str]) -> dict[str, Decimal]:\n+    if not member_ids:\n+        raise ValueError(\"no members to split between\")\n+    if total < 0:\n+        raise ValueError(\"total must not be negative\")\n+    share = (total / len(member_ids)).quantize(CENT, rounding=ROUND_HALF_UP)\n+    return {member: share for member in member_ids}\n+\n+\n+def create_charges(invoice, member_ids):\n+    shares = split_evenly(invoice.total, member_ids)\n+    return [\n+        Charge(invoice_id=invoice.id, member_id=member, amount=amount)\n+        for member, amount in shares.items()\n+    ]\n+\n+\n+def summarize_charges(charges):\n+    by_member = {}\n+    for charge in charges:\n+        by_member[charge.member_id] = by_member.get(charge.member_id, Decimal(0)) + charge.amount\n+    return by_member\n",
+  "bug": {
+    "file": "billing/split.py",
+    "lines": [
+      13,
+      13
+    ],
+    "keywords": [
+      "remainder",
+      "cent",
+      "penny",
+      "does not add up",
+      "doesn't add up",
+      "sum to",
+      "lost",
+      "allocat"
+    ],
+    "category": "bug"
+  }
+}
