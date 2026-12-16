@@ -174,6 +174,8 @@ Every day (`.github/workflows/key-watch.yml`) one lookup on OpenRouter's
 `ALERT_EMAIL_TO` and turns red when the key is dead or missing, or when less
 than 20% of its spending limit is left (`scripts/key-budget.sh`;
 `WARN_REMAINING_FRACTION` changes the level). A key with no limit never alerts.
+GitHub turns off scheduled workflows in a public repo after 60 days without
+activity; if the repo goes quiet that long, re-enable Key watch under Actions.
 
 ## Model watch
 
