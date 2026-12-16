@@ -35123,10 +35123,11 @@ async function reviewOnce(providerModel, input) {
         throw new errors_1.ReviewError("OPENROUTER_API_KEY is not configured on the server.");
     }
     (0, spend_1.assertUnderCap)(providerModel);
+    const { requestTimeoutMs, deadlineMs } = (0, shared_1.timeoutsFor)(providerModel);
     const client = new openai_1.default({
         apiKey,
         baseURL: "https://openrouter.ai/api/v1",
-        timeout: shared_1.REQUEST_TIMEOUT_MS,
+        timeout: requestTimeoutMs,
         maxRetries: shared_1.MAX_RETRIES,
     });
     let completion;
@@ -35154,7 +35155,7 @@ async function reviewOnce(providerModel, input) {
                 { role: "system", content: shared_1.SYSTEM_PROMPT },
                 { role: "user", content: (0, shared_1.buildUserPrompt)(input) },
             ],
-        })), providerModel);
+        })), providerModel, deadlineMs);
     }
     catch (err) {
         if (err instanceof errors_1.ReviewError)
@@ -35199,7 +35200,8 @@ async function reviewOnce(providerModel, input) {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.SYSTEM_PROMPT = exports.REVIEW_TOOL_SCHEMA = exports.REVIEW_TOOL_NAME = exports.REASONING_TOKEN_BUDGET = exports.MAX_OUTPUT_TOKENS = exports.MAX_RETRIES = exports.REVIEW_DEADLINE_MS = exports.REQUEST_TIMEOUT_MS = void 0;
+exports.SYSTEM_PROMPT = exports.REVIEW_TOOL_SCHEMA = exports.REVIEW_TOOL_NAME = exports.REASONING_TOKEN_BUDGET = exports.MAX_OUTPUT_TOKENS = exports.MAX_RETRIES = exports.SLOW_DEADLINE_MS = exports.SLOW_REQUEST_TIMEOUT_MS = exports.REVIEW_DEADLINE_MS = exports.REQUEST_TIMEOUT_MS = void 0;
+exports.timeoutsFor = timeoutsFor;
 exports.withDeadline = withDeadline;
 exports.escapeForPrompt = escapeForPrompt;
 exports.buildUserPrompt = buildUserPrompt;
@@ -35214,6 +35216,27 @@ exports.REQUEST_TIMEOUT_MS = Number(process.env.REVIEW_REQUEST_TIMEOUT_MS ?? 45_
  * the partial-failure design does not help, because nothing has failed yet.
  */
 exports.REVIEW_DEADLINE_MS = Number(process.env.REVIEW_DEADLINE_MS ?? 90_000);
+/**
+ * Longer limits for model families that think slowly before answering.
+ *
+ * Bug bank 2026-12-16: Grok 4.5 caught 12 of 13 hard bugs, but timed out at
+ * 90s on 4 of 5 clean changes (it keeps looking when there is nothing to
+ * find), twice in a row. Every other model finished inside the defaults.
+ * Matched by provider prefix so a newer model from the same lab keeps it.
+ */
+const SLOW_MODEL_PREFIXES = ["x-ai/grok"];
+exports.SLOW_REQUEST_TIMEOUT_MS = 150_000;
+exports.SLOW_DEADLINE_MS = 180_000;
+/** Per-attempt timeout and total deadline for one provider model. */
+function timeoutsFor(providerModel) {
+    const slow = SLOW_MODEL_PREFIXES.some((p) => providerModel.startsWith(p));
+    return slow
+        ? {
+            requestTimeoutMs: Math.max(exports.REQUEST_TIMEOUT_MS, exports.SLOW_REQUEST_TIMEOUT_MS),
+            deadlineMs: Math.max(exports.REVIEW_DEADLINE_MS, exports.SLOW_DEADLINE_MS),
+        }
+        : { requestTimeoutMs: exports.REQUEST_TIMEOUT_MS, deadlineMs: exports.REVIEW_DEADLINE_MS };
+}
 /** Retries multiply wall-clock time, so keep them low behind the deadline. */
 exports.MAX_RETRIES = 1;
 /** Output budget for one review call: the hidden thinking plus the tool call. */

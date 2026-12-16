@@ -80,7 +80,7 @@ jobs:
           # on 2 of 30 cases and raised the most false alarms on clean changes,
           # 4 of 7, while catching nothing the others missed). It stays in the
           # registry, so the weekly model watch keeps checking it.
-          high_risk_models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5,mistral-large-3
+          high_risk_models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash,grok-4.5
           high_risk_redteam_model: anthropic/claude-sonnet-5
           # A 500-line changelog reviewed by seven models is spend with no
           # finding at the end of it. README and CONTRIBUTING stay in — they

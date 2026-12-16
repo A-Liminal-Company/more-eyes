@@ -32,6 +32,32 @@ export const REVIEW_DEADLINE_MS = Number(
   process.env.REVIEW_DEADLINE_MS ?? 90_000
 );
 
+/**
+ * Longer limits for model families that think slowly before answering.
+ *
+ * Bug bank 2026-12-16: Grok 4.5 caught 12 of 13 hard bugs, but timed out at
+ * 90s on 4 of 5 clean changes (it keeps looking when there is nothing to
+ * find), twice in a row. Every other model finished inside the defaults.
+ * Matched by provider prefix so a newer model from the same lab keeps it.
+ */
+const SLOW_MODEL_PREFIXES = ["x-ai/grok"];
+export const SLOW_REQUEST_TIMEOUT_MS = 150_000;
+export const SLOW_DEADLINE_MS = 180_000;
+
+/** Per-attempt timeout and total deadline for one provider model. */
+export function timeoutsFor(providerModel: string): {
+  requestTimeoutMs: number;
+  deadlineMs: number;
+} {
+  const slow = SLOW_MODEL_PREFIXES.some((p) => providerModel.startsWith(p));
+  return slow
+    ? {
+        requestTimeoutMs: Math.max(REQUEST_TIMEOUT_MS, SLOW_REQUEST_TIMEOUT_MS),
+        deadlineMs: Math.max(REVIEW_DEADLINE_MS, SLOW_DEADLINE_MS),
+      }
+    : { requestTimeoutMs: REQUEST_TIMEOUT_MS, deadlineMs: REVIEW_DEADLINE_MS };
+}
+
 /** Retries multiply wall-clock time, so keep them low behind the deadline. */
 export const MAX_RETRIES = 1;
 
