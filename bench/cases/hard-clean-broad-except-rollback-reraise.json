@@ -1,0 +1,7 @@
+{
+  "id": "hard-clean-broad-except-rollback-reraise",
+  "title": "Add transaction helper with serialization retry",
+  "description": "run_in_transaction wraps a callable in a connection from the pool, and a second helper retries it on serialization failures.",
+  "diff": "diff --git a/app/db/tx.py b/app/db/tx.py\n--- a/app/db/tx.py\n+++ b/app/db/tx.py\n@@ -1,5 +1,33 @@\n import logging\n import time\n \n+from psycopg2 import errors\n+\n log = logging.getLogger(__name__)\n \n+\n+def run_in_transaction(pool, fn):\n+    conn = pool.getconn()\n+    try:\n+        result = fn(conn)\n+        conn.commit()\n+        return result\n+    except BaseException:\n+        conn.rollback()\n+        raise\n+    finally:\n+        pool.putconn(conn)\n+\n+\n+def run_with_retry(pool, fn, attempts=3):\n+    for attempt in range(attempts):\n+        try:\n+            return run_in_transaction(pool, fn)\n+        except errors.SerializationFailure:\n+            if attempt == attempts - 1:\n+                raise\n+            log.warning(\"serialization failure, retrying (%d/%d)\", attempt + 1, attempts)\n+            time.sleep(0.05 * (attempt + 1))\n+        except Exception:\n+            log.exception(\"transaction failed\")\n+            raise\n",
+  "bug": null
+}

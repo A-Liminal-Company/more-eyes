@@ -1,0 +1,23 @@
+{
+  "id": "hard-jwt-algorithm-from-token-header",
+  "title": "Verify access tokens against rotating signing keys",
+  "description": "verifyAccessToken looks up the signing key by kid and validates issuer and audience before returning the claims.",
+  "diff": "diff --git a/src/auth/token.ts b/src/auth/token.ts\n--- a/src/auth/token.ts\n+++ b/src/auth/token.ts\n@@ -1,3 +1,29 @@\n import jwt from \"jsonwebtoken\";\n import { getSigningKey } from \"./keys\";\n \n+type Claims = { sub: string; org: string; scope?: string };\n+\n+export async function verifyAccessToken(token: string): Promise<Claims> {\n+  const decoded = jwt.decode(token, { complete: true });\n+  if (!decoded || typeof decoded === \"string\") {\n+    throw new Error(\"malformed token\");\n+  }\n+  const { kid, alg } = decoded.header;\n+  const key = await getSigningKey(kid);\n+  const claims = jwt.verify(token, key, {\n+    algorithms: [alg as jwt.Algorithm],\n+    issuer: \"https://auth.example.com\",\n+    audience: \"api\",\n+    clockTolerance: 5,\n+  });\n+  if (typeof claims === \"string\") {\n+    throw new Error(\"unexpected payload\");\n+  }\n+  return claims as unknown as Claims;\n+}\n+\n+export function requireScope(claims: Claims, scope: string) {\n+  if (!claims.scope?.split(\" \").includes(scope)) {\n+    throw new Error(\"insufficient scope\");\n+  }\n+}\n",
+  "bug": {
+    "file": "src/auth/token.ts",
+    "lines": [
+      14,
+      14
+    ],
+    "keywords": [
+      "algorithm",
+      "alg ",
+      "header",
+      "confusion",
+      "attacker-controlled",
+      "hs256",
+      "pin the"
+    ],
+    "category": "security"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "hard-ctx-go-loopvar-pre122",
+  "title": "Fan out notifications with a bounded worker pool",
+  "description": "Sends a message to many subscribers concurrently via errgroup, capped at eight in flight, and bumps golang.org/x/sync for it.",
+  "diff": "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -4,6 +4,6 @@\n \n require (\n \tgithub.com/redis/go-redis/v9 v9.3.0\n-\tgolang.org/x/sync v0.5.0\n+\tgolang.org/x/sync v0.6.0\n \tgithub.com/rs/zerolog v1.31.0\n )\ndiff --git a/internal/notify/fanout.go b/internal/notify/fanout.go\n--- a/internal/notify/fanout.go\n+++ b/internal/notify/fanout.go\n@@ -19,4 +19,22 @@\n type Fanout struct {\n \tstore Store\n \tpush  Pusher\n }\n+\n+func (f *Fanout) Send(ctx context.Context, userIDs []string, msg Message) error {\n+\tg, ctx := errgroup.WithContext(ctx)\n+\tg.SetLimit(8)\n+\tfor _, id := range userIDs {\n+\t\tg.Go(func() error {\n+\t\t\tsub, err := f.store.Subscription(ctx, id)\n+\t\t\tif err != nil {\n+\t\t\t\treturn fmt.Errorf(\"load subscription for %s: %w\", id, err)\n+\t\t\t}\n+\t\t\tif sub == nil || sub.Muted {\n+\t\t\t\treturn nil\n+\t\t\t}\n+\t\t\treturn f.push.Deliver(ctx, sub.Endpoint, msg)\n+\t\t})\n+\t}\n+\treturn g.Wait()\n+}\n",
+  "bug": {
+    "file": "internal/notify/fanout.go",
+    "lines": [
+      29,
+      29
+    ],
+    "keywords": [
+      "loop variable",
+      "captur",
+      "closure",
+      "go 1.21",
+      "per-iteration",
+      "same id",
+      "last element"
+    ],
+    "category": "bug"
+  },
+  "files": {
+    "go.mod": "module github.com/acme/notifier\n\ngo 1.21\n\nrequire (\n\tgithub.com/redis/go-redis/v9 v9.3.0\n\tgolang.org/x/sync v0.6.0\n\tgithub.com/rs/zerolog v1.31.0\n)\n",
+    "internal/notify/fanout.go": "package notify\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\n\t\"golang.org/x/sync/errgroup\"\n)\n\ntype Message struct {\n\tTitle string\n\tBody  string\n}\n\ntype Fanout struct {\n\tstore Store\n\tpush  Pusher\n}\ntype Fanout struct {\n\tstore Store\n\tpush  Pusher\n}\n\nfunc (f *Fanout) Send(ctx context.Context, userIDs []string, msg Message) error {\n\tg, ctx := errgroup.WithContext(ctx)\n\tg.SetLimit(8)\n\tfor _, id := range userIDs {\n\t\tg.Go(func() error {\n\t\t\tsub, err := f.store.Subscription(ctx, id)\n\t\t\tif err != nil {\n\t\t\t\treturn fmt.Errorf(\"load subscription for %s: %w\", id, err)\n\t\t\t}\n\t\t\tif sub == nil || sub.Muted {\n\t\t\t\treturn nil\n\t\t\t}\n\t\t\treturn f.push.Deliver(ctx, sub.Endpoint, msg)\n\t\t})\n\t}\n\treturn g.Wait()\n}\n"
+  }
+}

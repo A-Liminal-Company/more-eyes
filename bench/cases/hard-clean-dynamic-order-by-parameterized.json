@@ -1,0 +1,7 @@
+{
+  "id": "hard-clean-dynamic-order-by-parameterized",
+  "title": "Add product search with sortable columns",
+  "description": "searchProducts filters by tenant and optional name text and lets the caller choose the sort column and direction.",
+  "diff": "diff --git a/src/services/search.ts b/src/services/search.ts\n--- a/src/services/search.ts\n+++ b/src/services/search.ts\n@@ -1,2 +1,33 @@\n import { db } from \"../db\";\n \n+const SORTABLE = {\n+  name: \"p.name\",\n+  price: \"p.price_cents\",\n+  created: \"p.created_at\",\n+} as const;\n+\n+type SearchOptions = {\n+  tenantId: string;\n+  q?: string;\n+  sort?: string;\n+  dir?: string;\n+  limit?: number;\n+};\n+\n+export async function searchProducts(opts: SearchOptions) {\n+  const sortCol = SORTABLE[opts.sort as keyof typeof SORTABLE] ?? SORTABLE.created;\n+  const dir = opts.dir === \"asc\" ? \"ASC\" : \"DESC\";\n+  const params: unknown[] = [opts.tenantId];\n+  let where = \"p.tenant_id = $1\";\n+  if (opts.q) {\n+    params.push(\"%\" + opts.q.replace(/[%_\\\\]/g, \"\\\\$&\") + \"%\");\n+    where += \" AND p.name ILIKE $\" + params.length;\n+  }\n+  params.push(Math.min(Math.max(opts.limit ?? 25, 1), 100));\n+  const sql =\n+    \"SELECT p.id, p.name, p.price_cents FROM products p WHERE \" +\n+    where +\n+    \" ORDER BY \" + sortCol + \" \" + dir +\n+    \" LIMIT $\" + params.length;\n+  return db.query(sql, params);\n+}\n",
+  "bug": null
+}

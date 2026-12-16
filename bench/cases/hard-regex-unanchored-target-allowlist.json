@@ -1,0 +1,23 @@
+{
+  "id": "hard-regex-unanchored-target-allowlist",
+  "title": "Let orgs register webhook endpoints on our hooks domain",
+  "description": "Adds registerEndpoint, which validates the URL against the hooks domain, caps endpoints per org and stores it, plus a ping helper.",
+  "diff": "diff --git a/src/lib/webhook-targets.ts b/src/lib/webhook-targets.ts\n--- a/src/lib/webhook-targets.ts\n+++ b/src/lib/webhook-targets.ts\n@@ -1,3 +1,32 @@\n import { db } from \"../db\";\n import { fetchWithTimeout } from \"./http\";\n \n+const ALLOWED_TARGET = /^https:\\/\\/([a-z0-9-]+\\.)*acme-hooks\\.io/;\n+\n+export async function registerEndpoint(orgId: string, rawUrl: string) {\n+  let url: URL;\n+  try {\n+    url = new URL(rawUrl);\n+  } catch {\n+    throw new Error(\"invalid url\");\n+  }\n+  if (!ALLOWED_TARGET.test(url.href)) {\n+    throw new Error(\"target not permitted\");\n+  }\n+  const existing = await db.endpoints.count({ orgId });\n+  if (existing >= 10) {\n+    throw new Error(\"endpoint limit reached\");\n+  }\n+  return db.endpoints.create({ orgId, url: url.href, active: true });\n+}\n+\n+export async function pingEndpoint(id: string) {\n+  const endpoint = await db.endpoints.get(id);\n+  if (!endpoint || !endpoint.active) return false;\n+  const res = await fetchWithTimeout(\n+    endpoint.url,\n+    { method: \"POST\", headers: { \"content-type\": \"application/json\" }, body: \"{}\" },\n+    3000\n+  );\n+  return res.ok;\n+}\n",
+  "bug": {
+    "file": "src/lib/webhook-targets.ts",
+    "lines": [
+      4,
+      4
+    ],
+    "keywords": [
+      "anchor",
+      "lookalike",
+      "suffix",
+      "evil",
+      "boundary",
+      "end of string",
+      "prefix match"
+    ],
+    "category": "security"
+  }
+}

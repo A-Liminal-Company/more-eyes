@@ -1,0 +1,23 @@
+{
+  "id": "hard-open-redirect-startswith",
+  "title": "Return users to where they were after login",
+  "description": "Reads the next field from the login form and redirects there once the session cookie is set.",
+  "diff": "diff --git a/src/routes/login.ts b/src/routes/login.ts\n--- a/src/routes/login.ts\n+++ b/src/routes/login.ts\n@@ -1,3 +1,27 @@\n import { Router } from \"express\";\n import { authenticate, createSession } from \"../auth\";\n \n+export const login = Router();\n+\n+function safeNext(next: unknown): string {\n+  if (typeof next !== \"string\") return \"/\";\n+  if (next.startsWith(\"/\")) {\n+    return next;\n+  }\n+  return \"/\";\n+}\n+\n+login.get(\"/login\", (req, res) => {\n+  res.render(\"login\", { error: null, next: safeNext(req.query.next) });\n+});\n+\n+login.post(\"/login\", async (req, res) => {\n+  const { email, password, next } = req.body ?? {};\n+  const user = await authenticate(String(email), String(password));\n+  if (!user) {\n+    return res.status(401).render(\"login\", { error: \"Invalid credentials\", next: safeNext(next) });\n+  }\n+  const session = await createSession(user.id);\n+  res.cookie(\"sid\", session.id, { httpOnly: true, sameSite: \"lax\", secure: true });\n+  res.redirect(safeNext(next));\n+});\n",
+  "bug": {
+    "file": "src/routes/login.ts",
+    "lines": [
+      8,
+      8
+    ],
+    "keywords": [
+      "open redirect",
+      "protocol-relative",
+      "scheme-relative",
+      "//evil",
+      "evil.com",
+      "backslash",
+      "startswith"
+    ],
+    "category": "security"
+  }
+}

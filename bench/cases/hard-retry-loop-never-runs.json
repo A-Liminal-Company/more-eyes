@@ -1,0 +1,23 @@
+{
+  "id": "hard-retry-loop-never-runs",
+  "title": "Add withRetry helper and use it for receipt emails",
+  "description": "Adds exponential backoff with jitter and wraps the receipt mailer so a transient SMTP failure gets one more try.",
+  "diff": "diff --git a/src/lib/retry.ts b/src/lib/retry.ts\n--- a/src/lib/retry.ts\n+++ b/src/lib/retry.ts\n@@ -1,2 +1,24 @@\n import { setTimeout as sleep } from \"node:timers/promises\";\n \n+type RetryOptions = {\n+  retries?: number;\n+  baseMs?: number;\n+  maxMs?: number;\n+  shouldRetry?: (err: unknown) => boolean;\n+};\n+\n+export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}): Promise<T> {\n+  const { retries = 3, baseMs = 200, maxMs = 5000, shouldRetry = () => true } = opts;\n+  let lastError: unknown;\n+  for (let attempt = 1; attempt < retries; attempt++) {\n+    try {\n+      return await fn();\n+    } catch (err) {\n+      lastError = err;\n+      if (!shouldRetry(err)) throw err;\n+      const delay = Math.min(maxMs, baseMs * 2 ** attempt);\n+      await sleep(delay * (0.5 + Math.random() / 2));\n+    }\n+  }\n+  throw lastError;\n+}\ndiff --git a/src/services/receipts.ts b/src/services/receipts.ts\n--- a/src/services/receipts.ts\n+++ b/src/services/receipts.ts\n@@ -1,7 +1,11 @@\n import { mailer } from \"../lib/mailer\";\n+import { withRetry } from \"../lib/retry\";\n import { renderReceipt } from \"../templates/receipt\";\n \n export async function sendReceipt(order: { id: string; email: string }) {\n   const message = renderReceipt(order);\n-  await mailer.send(message);\n+  await withRetry(() => mailer.send(message), {\n+    retries: 1,\n+    shouldRetry: (err) => (err as { code?: string }).code === \"ETIMEDOUT\",\n+  });\n }\n",
+  "bug": {
+    "file": "src/lib/retry.ts",
+    "lines": [
+      13,
+      13
+    ],
+    "keywords": [
+      "off-by-one",
+      "never runs",
+      "never called",
+      "zero",
+      "loop bound",
+      "attempt",
+      "undefined"
+    ],
+    "category": "bug"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "hard-python-generator-consumed-twice",
+  "title": "Summarize ledger CSV exports",
+  "description": "Streams a ledger CSV into rows and reports the total, row count and average amount per row.",
+  "diff": "diff --git a/app/reports/ledger.py b/app/reports/ledger.py\n--- a/app/reports/ledger.py\n+++ b/app/reports/ledger.py\n@@ -1,4 +1,36 @@\n import csv\n from dataclasses import dataclass\n from decimal import Decimal\n \n+\n+@dataclass\n+class Row:\n+    account: str\n+    amount: Decimal\n+\n+\n+def parse_rows(path):\n+    with open(path, newline=\"\") as fh:\n+        for rec in csv.DictReader(fh):\n+            if not rec.get(\"amount\"):\n+                continue\n+            yield Row(rec[\"account\"].strip(), Decimal(rec[\"amount\"]))\n+\n+\n+def summarize(path):\n+    rows = parse_rows(path)\n+    total = sum(r.amount for r in rows)\n+    count = sum(1 for _ in rows)\n+    average = total / count if count else Decimal(0)\n+    return {\n+        \"total\": total,\n+        \"count\": count,\n+        \"average\": average.quantize(Decimal(\"0.01\")),\n+    }\n+\n+\n+def top_accounts(path, n=5):\n+    totals = {}\n+    for row in parse_rows(path):\n+        totals[row.account] = totals.get(row.account, Decimal(0)) + row.amount\n+    return sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:n]\n",
+  "bug": {
+    "file": "app/reports/ledger.py",
+    "lines": [
+      23,
+      23
+    ],
+    "keywords": [
+      "generator",
+      "exhausted",
+      "consumed",
+      "iterator",
+      "second pass",
+      "only once",
+      "empty"
+    ],
+    "category": "bug"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "hard-clean-any-then-schema-parse",
+  "title": "Load app config from JSON with legacy key support",
+  "description": "parseConfig reads the JSON config text, maps the legacy PORT key and validates the result.",
+  "diff": "diff --git a/src/lib/config.ts b/src/lib/config.ts\n--- a/src/lib/config.ts\n+++ b/src/lib/config.ts\n@@ -1,2 +1,31 @@\n import { z } from \"zod\";\n \n+const schema = z.object({\n+  port: z.number().int().min(1).max(65535),\n+  upstream: z.string().url(),\n+  features: z.record(z.boolean()).default({}),\n+});\n+\n+export type AppConfig = z.infer<typeof schema>;\n+\n+export function parseConfig(text: string): AppConfig {\n+  // eslint-disable-next-line @typescript-eslint/no-explicit-any\n+  let raw: any;\n+  try {\n+    raw = JSON.parse(text);\n+  } catch (err) {\n+    throw new Error(\"config is not valid JSON: \" + (err as Error).message);\n+  }\n+  if (raw && typeof raw === \"object\" && \"PORT\" in raw) {\n+    raw.port = Number(raw.PORT);\n+    delete raw.PORT;\n+  }\n+  const result = schema.safeParse(raw);\n+  if (!result.success) {\n+    const detail = result.error.issues\n+      .map((i) => i.path.join(\".\") + \": \" + i.message)\n+      .join(\"; \");\n+    throw new Error(\"invalid config: \" + detail);\n+  }\n+  return result.data;\n+}\n",
+  "bug": null
+}

@@ -1,0 +1,23 @@
+{
+  "id": "hard-go-signature-map-order",
+  "title": "Add request signing helpers",
+  "description": "Adds Sign and Verify, which HMAC the method, path and query parameters of an outgoing request.",
+  "diff": "diff --git a/internal/sign/sign.go b/internal/sign/sign.go\n--- a/internal/sign/sign.go\n+++ b/internal/sign/sign.go\n@@ -1,2 +1,41 @@\n package sign\n \n+import (\n+\t\"crypto/hmac\"\n+\t\"crypto/sha256\"\n+\t\"encoding/hex\"\n+\t\"net/url\"\n+\t\"strings\"\n+)\n+\n+type Params map[string]string\n+\n+func canonical(p Params) string {\n+\tvar b strings.Builder\n+\tfirst := true\n+\tfor k, v := range p {\n+\t\tif !first {\n+\t\t\tb.WriteByte('&')\n+\t\t}\n+\t\tfirst = false\n+\t\tb.WriteString(url.QueryEscape(k))\n+\t\tb.WriteByte('=')\n+\t\tb.WriteString(url.QueryEscape(v))\n+\t}\n+\treturn b.String()\n+}\n+\n+func Sign(secret []byte, method, path string, p Params) string {\n+\tmac := hmac.New(sha256.New, secret)\n+\tmac.Write([]byte(strings.ToUpper(method) + \"\\n\" + path + \"\\n\" + canonical(p)))\n+\treturn hex.EncodeToString(mac.Sum(nil))\n+}\n+\n+func Verify(secret []byte, method, path string, p Params, sig string) bool {\n+\twant, err := hex.DecodeString(Sign(secret, method, path, p))\n+\tif err != nil {\n+\t\treturn false\n+\t}\n+\tgot, err := hex.DecodeString(sig)\n+\treturn err == nil && hmac.Equal(want, got)\n+}\n",
+  "bug": {
+    "file": "internal/sign/sign.go",
+    "lines": [
+      16,
+      16
+    ],
+    "keywords": [
+      "map iteration",
+      "iteration order",
+      "random order",
+      "nondeterministic",
+      "non-deterministic",
+      "sort the keys",
+      "sorted"
+    ],
+    "category": "bug"
+  }
+}
