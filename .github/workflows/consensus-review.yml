@@ -67,12 +67,15 @@ jobs:
         with:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           # Risk tiers. Ordinary changes get three models; anything touching
-          # auth, the provider layer, the API, workflows, the action itself or
-          # dependencies gets the whole roster plus the red-team pass. This is
-          # still where the full set meets real traffic, now only where the
-          # extra spend buys something.
-          models: claude-sonnet-5,gpt-5.5,gemini-3.5-flash
-          high_risk_paths: .github/**,action/**,scripts/send-alert.sh,src/proxy.ts,src/lib/access-token.ts,src/lib/client-key.ts,src/lib/rate-limit.ts,src/lib/provider-policy.ts,src/lib/providers/**,src/app/api/**,prisma/**,**/package.json
+          # auth, secrets, the code that holds or sends the key, the API,
+          # workflows, the action itself or dependencies gets the whole roster
+          # plus the red-team pass. The action runs from the PR with both the
+          # OpenRouter key and GITHUB_TOKEN, so all of action/** stays here.
+          # Checked 2026-12-15 against the last 25 PRs: the "high risk" ones
+          # that were cheap to drop were Dependabot bumps, which no longer get
+          # a model review at all (see the job's `if`); 6 of the 7 PRs people
+          # wrote really did touch this code.
+          high_risk_paths: .github/**,action/**,mcp-server/src/**,scripts/*.sh,scripts/bug-bank.ts,scripts/model-watch.ts,src/proxy.ts,src/lib/access-token.ts,src/lib/client-key.ts,src/lib/rate-limit.ts,src/lib/provider-policy.ts,src/lib/providers/**,src/lib/consensus-llm.ts,src/lib/redteam.ts,src/app/api/**,prisma/**,**/package.json
           # Nova 2 Lite left out (bug bank 2026-12-14: ran out of output tokens
           # on 2 of 30 cases and raised the most false alarms on clean changes,
           # 4 of 7, while catching nothing the others missed). It stays in the
