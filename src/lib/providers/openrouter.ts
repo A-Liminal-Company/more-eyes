@@ -34,10 +34,14 @@ export async function reviewWithOpenRouter(
   providerModel: string,
   input: ReviewInput
 ): Promise<ReviewResult> {
+  const started = Date.now();
   try {
     return await reviewOnce(providerModel, input);
   } catch (err) {
-    if (err instanceof ReviewError && RETRYABLE.test(err.message)) {
+    // A retry that starts after half the deadline is gone can double a slow
+    // model's time on the batch, so only retry a quick failure.
+    const quick = Date.now() - started < timeoutsFor(providerModel).deadlineMs / 2;
+    if (err instanceof ReviewError && RETRYABLE.test(err.message) && quick) {
       return reviewOnce(providerModel, input);
     }
     throw err;

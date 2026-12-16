@@ -50,11 +50,13 @@ export function timeoutsFor(providerModel: string): {
   deadlineMs: number;
 } {
   const slow = SLOW_MODEL_PREFIXES.some((p) => providerModel.startsWith(p));
-  return slow
-    ? {
-        requestTimeoutMs: Math.max(REQUEST_TIMEOUT_MS, SLOW_REQUEST_TIMEOUT_MS),
-        deadlineMs: Math.max(REVIEW_DEADLINE_MS, SLOW_DEADLINE_MS),
-      }
+  // An operator who sets either limit by env var gets exactly that, for every
+  // model: the slow-model allowance only replaces the built-in defaults.
+  const overridden =
+    process.env.REVIEW_DEADLINE_MS !== undefined ||
+    process.env.REVIEW_REQUEST_TIMEOUT_MS !== undefined;
+  return slow && !overridden
+    ? { requestTimeoutMs: SLOW_REQUEST_TIMEOUT_MS, deadlineMs: SLOW_DEADLINE_MS }
     : { requestTimeoutMs: REQUEST_TIMEOUT_MS, deadlineMs: REVIEW_DEADLINE_MS };
 }
 

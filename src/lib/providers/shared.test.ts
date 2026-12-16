@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReviewError } from "../errors";
 import {
   buildUserPrompt,
@@ -150,7 +150,7 @@ describe("buildUserPrompt context and rules", () => {
 describe("timeoutsFor", () => {
   it("gives Grok models the longer limits", () => {
     const t = timeoutsFor("x-ai/grok-4.5");
-    expect(t.deadlineMs).toBe(Math.max(REVIEW_DEADLINE_MS, SLOW_DEADLINE_MS));
+    expect(t.deadlineMs).toBe(SLOW_DEADLINE_MS);
     expect(t.requestTimeoutMs).toBeGreaterThan(REQUEST_TIMEOUT_MS);
     expect(t.requestTimeoutMs).toBeLessThan(t.deadlineMs);
   });
@@ -162,5 +162,18 @@ describe("timeoutsFor", () => {
         deadlineMs: REVIEW_DEADLINE_MS,
       });
     }
+  });
+});
+
+describe("timeoutsFor with an env override", () => {
+  it("uses the operator's limits for Grok too", async () => {
+    vi.stubEnv("REVIEW_DEADLINE_MS", "30000");
+    vi.resetModules();
+    const fresh = await import("./shared");
+    expect(fresh.timeoutsFor("x-ai/grok-4.5")).toEqual({
+      requestTimeoutMs: fresh.REQUEST_TIMEOUT_MS,
+      deadlineMs: 30000,
+    });
+    vi.unstubAllEnvs();
   });
 });

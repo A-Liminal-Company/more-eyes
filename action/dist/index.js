@@ -35107,11 +35107,15 @@ const shared_1 = __nccwpck_require__(66019);
  */
 const RETRYABLE = /returned an empty review|did not return a structured review/;
 async function reviewWithOpenRouter(providerModel, input) {
+    const started = Date.now();
     try {
         return await reviewOnce(providerModel, input);
     }
     catch (err) {
-        if (err instanceof errors_1.ReviewError && RETRYABLE.test(err.message)) {
+        // A retry that starts after half the deadline is gone can double a slow
+        // model's time on the batch, so only retry a quick failure.
+        const quick = Date.now() - started < (0, shared_1.timeoutsFor)(providerModel).deadlineMs / 2;
+        if (err instanceof errors_1.ReviewError && RETRYABLE.test(err.message) && quick) {
             return reviewOnce(providerModel, input);
         }
         throw err;
@@ -35230,11 +35234,12 @@ exports.SLOW_DEADLINE_MS = 180_000;
 /** Per-attempt timeout and total deadline for one provider model. */
 function timeoutsFor(providerModel) {
     const slow = SLOW_MODEL_PREFIXES.some((p) => providerModel.startsWith(p));
-    return slow
-        ? {
-            requestTimeoutMs: Math.max(exports.REQUEST_TIMEOUT_MS, exports.SLOW_REQUEST_TIMEOUT_MS),
-            deadlineMs: Math.max(exports.REVIEW_DEADLINE_MS, exports.SLOW_DEADLINE_MS),
-        }
+    // An operator who sets either limit by env var gets exactly that, for every
+    // model: the slow-model allowance only replaces the built-in defaults.
+    const overridden = process.env.REVIEW_DEADLINE_MS !== undefined ||
+        process.env.REVIEW_REQUEST_TIMEOUT_MS !== undefined;
+    return slow && !overridden
+        ? { requestTimeoutMs: exports.SLOW_REQUEST_TIMEOUT_MS, deadlineMs: exports.SLOW_DEADLINE_MS }
         : { requestTimeoutMs: exports.REQUEST_TIMEOUT_MS, deadlineMs: exports.REVIEW_DEADLINE_MS };
 }
 /** Retries multiply wall-clock time, so keep them low behind the deadline. */
